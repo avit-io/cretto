@@ -101,8 +101,8 @@ emacs.pkgs.withPackages (epkgs: [ epkgs.cretto ])
 
 ## Che cosa non c'è ancora
 
-- Un solo dialetto, Linkerd: conta per Deployment, non per porta, e vede solo http. Il dialetto
-  di OpenTelemetry è il prossimo.
+- Due dialetti: Linkerd, che vede ogni filo ma conta per Deployment, e Traefik, che conta per
+  porta ma vede solo ciò che entra dal mondo. Il dialetto di OpenTelemetry è il prossimo.
 - Gli allarmi sono provati come valori (`cretto-fires-p`), non ancora con `promtool test rules`.
 - Cretto non chiede niente a nessuno: chi legge i conteggi da Prometheus e chi applica è al
   bordo, e sarà un oggetto di [Concione](https://github.com/avit-io/concione).

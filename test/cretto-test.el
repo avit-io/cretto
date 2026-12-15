@@ -85,14 +85,33 @@ source of its protocol that is not its own unit."
     (`((top b x) ,port) (if (= 0 (funcall pick 2)) (list '(top b) port) origin))
     (_ origin)))
 
+(defconst cretto-test--measures
+  '(linkerd traefik (traefik :buckets (100 250 500 1000 2500 5000 10000)) (linkerd :buckets (10 100 1000)))
+  "The measures a cretto is generated with: each dialect, as it is and as installed.")
+
+(defconst cretto-test--periods '(30 7 14 28 90 3)
+  "The periods a cretto is generated with, in days.")
+
+(defun cretto-test--seen-p (measure graph origin)
+  "Whether the dialect of MEASURE sees the requests to ORIGIN, a unit port of GRAPH.
+Said here again, from what the dialects say they see, and not from Cretto."
+  (and (memq (cretto-protocol graph origin) (cretto-measured measure :protocols))
+       (or (eq (cretto-measured measure :sees) 'all)
+           (seq-some (lambda (e) (and (equal (nth 1 e) origin) (equal (car (nth 2 e)) '(world))))
+                     (nth 2 graph)))))
+
 (defun cretto-test--cretto (seed size)
   "A cretto chosen by SEED, of SIZE, whole by construction.
-Each port of each unit is promised: postgres as given, http as kept.  A node
-rests on those before it in an order chosen by chance, and is written to do
-without the others.  Each promise is the most of what it rests on, times a
-promise of its own; each p99 the sum of theirs and a time of its own, raised to
-a bucket if it is kept."
+Its measure and its period are chosen by chance.  Each port of each unit is
+promised: as kept, if the dialect can see it and its time has a bucket; else as
+given.  A node rests on those before it in an order chosen by chance, and is
+written to do without the others.  Each promise is the most of what it rests
+on, times a promise of its own; each p99 the sum of theirs and a time of its
+own, raised to a bucket if it is kept."
   (let* ((pick (cretto-test--picker (+ seed 17)))
+         (measure (nth (funcall pick (length cretto-test--measures)) cretto-test--measures))
+         (period (nth (funcall pick (length cretto-test--periods)) cretto-test--periods))
+         (buckets (cretto-measured measure :buckets))
          (system (cretto-test--system seed size))
          (graph (cartone-graph system))
          (nodes (seq-sort-by #'cdr #'< (seq-map-indexed (lambda (n i) (cons n (+ (* 100 (funcall pick 50)) i)))
@@ -106,19 +125,20 @@ a bucket if it is kept."
                               requires))
              (without (seq-keep (pcase-lambda (`(,port ,_)) (unless (assq port rests) port)) requires))
              (theirs (seq-map (lambda (r) (alist-get (cdr r) made nil nil #'equal)) rests)))
-        (pcase-dolist (`(,port ,protocol ,_) provides)
+        (pcase-dolist (`(,port ,_ ,_) provides)
           (let* ((origin (list path port))
-                 (given (eq protocol 'postgres))
                  (ok (/ (* (cretto-series (seq-map #'car theirs)) (nth (funcall pick 4) '(1000000 999900 999500 999000)))
                         1000000))
                  (least (+ (apply #'+ (seq-map #'cadr theirs)) (nth (funcall pick 4) '(1 5 10 50))))
-                 (p99 (if given least (seq-find (lambda (b) (>= b least)) cretto-linkerd-buckets))))
+                 (bucket (seq-find (lambda (b) (>= b least)) buckets))
+                 (given (not (and (cretto-test--seen-p measure graph origin) bucket)))
+                 (p99 (if given least bucket)))
             (push (cons origin (list ok p99)) made)
             (push (append (cretto-test--key pick origin) (list :ok (cretto-percent ok) :p99 p99)
                           (and without (list :without without))
                           (and given (list :given t)))
                   promises)))))
-    (cretto system 'linkerd (reverse promises))))
+    (cretto system measure (reverse promises) period)))
 
 (defun cretto-test--gen ()
   "The generator of crettos, for `sinopia-law'."
@@ -129,10 +149,11 @@ a bucket if it is kept."
 (defconst cretto-test--breakings
   '((typo-path . no-place) (typo-port . no-place) (raise . too-high) (lower . too-fast)
     (drop . unbacked) (unmeasure . unmeasured) (off-bucket . no-bucket) (twice . promised-twice)
-    (without-typo . no-require))
+    (without-typo . no-require) (measure-typo . no-measure) (bad-buckets . not-a-measure)
+    (short-period . bad-period))
   "The ways a cretto is broken, and the problem each one is.")
 
-(defconst cretto-test--restored '(typo-path typo-port unmeasure off-bucket without-typo)
+(defconst cretto-test--restored '(typo-path typo-port unmeasure off-bucket without-typo measure-typo)
   "The ways whose mend gives back the cretto as it was.")
 
 (defun cretto-test--typo (symbol)
@@ -142,6 +163,8 @@ a bucket if it is kept."
 (defun cretto-test--break (cretto promise how)
   "CRETTO with PROMISE broken HOW, or nil if it cannot be broken so."
   (let* ((graph (cretto-graph cretto))
+         (measure (cretto-measure cretto))
+         (buckets (cretto-measured measure :buckets))
          (key (cretto-key promise))
          (origin (cretto-origin (cretto-system cretto) (car key) (cadr key)))
          (landed (cretto-landed cretto))
@@ -158,21 +181,31 @@ a bucket if it is kept."
       ('typo-port (cretto-update cretto key (lambda (p) (append (list (car p) (cretto-test--typo (cadr p))) (cddr p)))))
       ('raise (and theirs (< most 1000000) (funcall set :ok (cretto-percent (1+ most)))))
       ('lower (and theirs (> least 1)
-                   (funcall set :p99 (if (cretto-kept-p promise)
-                                         (car (last (seq-filter (lambda (b) (< b least)) cretto-linkerd-buckets)))
-                                       (1- least)))))
+                   ;; Kept, it is lowered to a bucket: if there is none below, it cannot be.
+                   (let ((lower (if (cretto-kept-p promise)
+                                    (car (last (seq-filter (lambda (b) (< b least)) buckets)))
+                                  (1- least))))
+                     (and lower (funcall set :p99 lower)))))
       ('drop (and (seq-some (pcase-lambda (`(,o . ,p))
                               (member origin (cretto-rests-on graph o (cretto-word p :without))))
                             landed)
-                  (cretto (cretto-system cretto) (cretto-measure cretto) (remq promise (cretto-promises cretto)))))
-      ('unmeasure (and (not (cretto-kept-p promise)) (funcall set :given nil)))
+                  (cretto-with-promises cretto (remq promise (cretto-promises cretto)))))
+      ('unmeasure (and (not (cretto-kept-p promise)) (not (cretto-test--seen-p measure graph origin))
+                      (funcall set :given nil)))
       ('off-bucket (and (cretto-kept-p promise)
-                        (let ((below (car (last (seq-filter (lambda (b) (< b p99)) cretto-linkerd-buckets)))))
+                        (let ((below (car (last (seq-filter (lambda (b) (< b p99)) buckets)))))
                           (and below (< (1+ below) p99) (>= (1- p99) least)
                                (funcall set :p99 (1- p99))))))
-      ('twice (cretto (cretto-system cretto) (cretto-measure cretto) (append (cretto-promises cretto) (list promise))))
+      ('twice (cretto-with-promises cretto (append (cretto-promises cretto) (list promise))))
       ('without-typo (let ((without (cretto-word promise :without)))
-                       (and without (funcall set :without (cons (cretto-test--typo (car without)) (cdr without)))))))))
+                       (and without (funcall set :without (cons (cretto-test--typo (car without)) (cdr without))))))
+      ;; The cretto itself, whatever the promise.
+      ('measure-typo (cretto-with-measure cretto (if (consp measure)
+                                                     (cons (cretto-test--typo (car measure)) (cdr measure))
+                                                   (cretto-test--typo measure))))
+      ('bad-buckets (and (cdr buckets)
+                          (cretto-with-measure cretto (list (cretto-measure-name measure) :buckets (reverse buckets)))))
+      ('short-period (cretto (cretto-system cretto) measure (cretto-promises cretto) (1- (cretto-least-period)))))))
 
 (defun cretto-test--broken (seed size)
   "A cretto broken in one way, chosen by SEED, of SIZE: (CRETTO BROKEN HOW).
@@ -195,9 +228,9 @@ be broken so; if none can, a promise is written twice."
 (defun cretto-test--lowered (cretto)
   "CRETTO with every promise written where it lands, on its unit."
   (let ((system (cretto-system cretto)))
-    (cretto system (cretto-measure cretto)
-            (seq-map (lambda (p) (append (cretto-origin system (car p) (cadr p)) (cddr p)))
-                     (cretto-promises cretto)))))
+    (cretto-with-promises cretto
+                          (seq-map (lambda (p) (append (cretto-origin system (car p) (cadr p)) (cddr p)))
+                                   (cretto-promises cretto)))))
 
 ;;;; The laws of the promises
 
@@ -229,11 +262,33 @@ be broken so; if none can, a promise is written twice."
     "Each wire the dialect sees has its rate, its errors and its duration, and no wire has more."
     (list (cretto-test--gen))
     (lambda (cretto)
-      (let ((records (cretto-records cretto))
-            (seen (seq-filter (lambda (e) (eq (nth 3 e) 'http)) (nth 2 (cretto-graph cretto)))))
+      (let* ((measure (cretto-measure cretto))
+             (records (cretto-records cretto))
+             (seen (seq-filter (lambda (e) (and (eq (nth 3 e) 'http)
+                                                (or (eq (cretto-measured measure :sees) 'all)
+                                                    (equal (car (nth 2 e)) '(world)))))
+                               (nth 2 (cretto-graph cretto)))))
         (and (= (length records) (* 3 (length seen)))
              (= (length (seq-uniq (seq-map (lambda (r) (list (nth 1 r) (nth 3 r))) records))) (length records))
              (= (length (cretto-unseen cretto)) (- (length (nth 2 (cretto-graph cretto))) (length seen)))))))
+
+   (sinopia-law
+    'cretto-law-dialect
+    "Every series and every alarm reads the dialect of its cretto, and no other."
+    (list (cretto-test--gen))
+    (lambda (cretto)
+      (let* ((mine (cretto-measure-name (cretto-measure cretto)))
+             (names (lambda (dialect) (list (cretto-dialect dialect :requests) (cretto-dialect dialect :times))))
+             (exprs (append (seq-map (lambda (r) (nth 2 r)) (cretto-records cretto))
+                            (seq-map #'cretto-expr (cretto-alerts cretto)))))
+        (seq-every-p (lambda (expr)
+                       (and (seq-some (lambda (n) (string-search n expr)) (funcall names mine))
+                            (seq-every-p (lambda (other)
+                                           (or (eq (car other) mine)
+                                               (seq-every-p (lambda (n) (not (string-search n expr)))
+                                                            (funcall names (car other)))))
+                                         cretto-dialects)))
+                     exprs))))
 
    (sinopia-law
     'cretto-law-no-noise
@@ -258,19 +313,33 @@ be broken so; if none can, a promise is written twice."
 (defconst cretto-alarm-laws
   (list
    (sinopia-law
+    'cretto-law-burns
+    "Over 30 days the speeds are the workbook's; over any period none is below the speed that lasts, and an alarm is for no more of the budget than its share, but where that speed holds it up."
+    (list (sinopia-gen-element cretto-test--periods))
+    (lambda (days)
+      (and (or (/= days 30) (equal (seq-map #'cadr (cretto-burns 30)) '(1440 600 100)))
+           (seq-every-p (pcase-lambda (`((,_ ,share ,_ ,_) . (,_ ,rate ,long ,_)))
+                          (and (>= rate 100)
+                               (or (= rate 100) (<= (cretto-share days rate long) share))))
+                        (seq-mapn #'cons cretto-windows (cretto-burns days))))))
+
+   (sinopia-law
     'cretto-law-alarm-in-time
     "An error ratio that goes up at once wakes someone before the share of the budget its alarm is for is gone."
-    (list (sinopia-gen-element cretto-windows) (sinopia-gen-element '(999990 999900 999500 999000 990000))
-          (sinopia-gen-nat))
-    (pcase-lambda (`(,severity ,rate ,long ,short ,share) target n)
-      (let* ((alert (list 'alert "a" '((top u0) a) '((top u0) a) 'errors target severity rate long short 100))
-             (budget (/ (- 1000000 target) 1e6))
-             (threshold (/ (* rate budget) 10.0))
-             (error (min 1.0 (+ threshold (* (- 1.0 threshold) (/ (1+ (% n 100)) 100.0)))))
-             (minute (cretto-test--first-firing alert error)))
+    (list (sinopia-gen-element cretto-test--periods) (sinopia-gen-element '(0 1 2))
+          (sinopia-gen-element '(999990 999900 999500 999000 990000)) (sinopia-gen-nat))
+    (lambda (days which target n)
+      (pcase-let* ((`(,severity ,rate ,long ,short) (nth which (cretto-burns days)))
+                   (alert (list 'alert "a" '((top u0) a) '((top u0) a) 'errors target severity rate long short 100
+                                days 'linkerd))
+                   (period (* days 1440))
+                   (budget (/ (- 1000000 target) 1e6))
+                   (threshold (/ (* rate budget) 100.0))
+                   (error (min 1.0 (+ threshold (* (- 1.0 threshold) (/ (1+ (% n 100)) 100.0)))))
+                   (minute (cretto-test--first-firing alert error)))
         (and minute
-             (<= (/ (* error minute) (* budget cretto-period))
-                 (+ (/ share 100.0) (/ error (* budget cretto-period))))))))
+             (<= (/ (* error minute) (* budget period))
+                 (+ (/ (cretto-share days rate long) 100.0) (/ error (* budget period))))))))
 
    (sinopia-law
     'cretto-law-alarm-quiet
@@ -374,6 +443,46 @@ be broken so; if none can, a promise is written twice."
                                              '((((shop) www) :total 1000000 :failed 1300 :slow 2000)
                                                (((shop payments) api) :total 400000 :failed 10 :slow 100))))
                  '(spent))))
+
+(ert-deftest cretto-shop-through-traefik ()
+  "Traefik sees the world come in to the shop, and nothing inside it."
+  (let* ((cretto (cretto-with-measure shop-cretto 'traefik))
+         (problems (cretto-check cretto)))
+    ;; Payments is asked only by the web: Traefik cannot see it, and it is said so.
+    (should (equal (seq-map #'car problems) '(unmeasured)))
+    (should (eq (cartone-problem-get (car problems) :why) 'inside))
+    (should (equal (cartone-problem-get (car problems) :fix) '(set ((shop payments) api) :given t)))
+    (let ((mended (cretto-mend cretto (cartone-problem-get (car problems) :fix))))
+      (should-not (cretto-check mended))
+      (should (equal (seq-map (lambda (w) (car (nth 2 w))) (cretto-wires mended)) '((world))))
+      (should (= (length (cretto-unseen mended)) 3))
+      (should (equal (nth 2 (car (cretto-records mended)))
+                     "sum(rate(traefik_service_requests_total{service=\"shop-web-http@kubernetes\"}[5m]))"))
+      (should (string-search "le=\"0.3\"" (cretto-expr (nth 3 (cretto-alerts mended)))))
+      (should (= (length (cretto-alerts mended)) 6)))))
+
+(ert-deftest cretto-shop-installed-buckets ()
+  "The buckets of an installation are its own: a p99 off them is said, with the one above."
+  (let* ((cretto (cretto-with-measure shop-cretto '(traefik :buckets (100 250 500 1000))))
+         (cretto (cretto-update cretto '((shop payments) api) (lambda (p) (cretto-set p :given t))))
+         (problems (cretto-check cretto)))
+    (should (equal (seq-map #'car problems) '(no-bucket)))
+    (should (equal (cartone-problem-get (car problems) :fix) '(set ((shop) www) :p99 500)))
+    (should (equal (cretto-measure (cretto-mend cretto '(measure linkerd)))
+                   '(linkerd :buckets (100 250 500 1000))))))
+
+(ert-deftest cretto-shop-over-a-week ()
+  "Over a week the pages are quicker to fire, and the ticket no quicker than the budget lasts."
+  (let ((week (cretto shop-system 'linkerd (cretto-promises shop-cretto) 7)))
+    (should-not (cretto-check week))
+    (should (equal (seq-map #'cadr (cretto-burns 7)) '(336 140 100)))
+    (should (equal (cretto-threshold (car (cretto-alerts week))) "0.00336"))
+    (should (string-search "the budget of 7 days is gone in 50 hours" (cretto-summary (car (cretto-alerts week)))))
+    (should (string-search "its budget of 7 days"
+                           (cartone-text (car (cretto-gate week '((((shop) www) :total 1000 :failed 5 :slow 0)
+                                                                 (((shop payments) api) :total 1000 :failed 0 :slow 0)))))))
+    (should (equal (seq-map #'car (cretto-check (cretto shop-system 'linkerd (cretto-promises shop-cretto) 2)))
+                   '(bad-period)))))
 
 (ert-deftest cretto-a-broken-system-is-said-by-cartone ()
   (let ((broken (cretto (cartone-mend shop-system '(replace (shop) ((pg sql) (payments db)) ((pgg sql) (payments db))))

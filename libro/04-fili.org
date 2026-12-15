@@ -33,9 +33,25 @@ Non si nascondono: si dicono.
 #+RESULTS:
 : ((edge ((shop pg) sql) ((shop payments api) db) postgres) (edge ((shop pg) sql) ((shop payments worker) db) postgres))
 
-* Il dialetto
+* I dialetti
 
-Il dialetto, per ora, è quello di Linkerd. Conta le richieste in
+Che cosa si vede, e come si chiamano le serie, lo dice il dialetto. Sono
+due, e dicono di sé che cosa vedono:
+
+#+begin_src emacs-lisp :results output vector
+(pcase-dolist (`(,name . ,words) cretto-dialects)
+  (princ (format "%-8s vede %-5s conta per %-8s %s\n" name (plist-get words :sees)
+                 (plist-get words :per) (plist-get words :requests))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+linkerd  vede all   conta per workload response_total
+traefik  vede world conta per port     traefik_service_requests_total
+#+end_example
+** Linkerd
+
+Linkerd sta accanto a ogni unità, e vede ogni filo. Conta le richieste in
 =response_total=, con =classification="failure"= per gli errori, e i
 tempi nell'istogramma =response_latency_ms=, i cui secchi sono:
 
@@ -49,6 +65,70 @@ tempi nell'istogramma =response_latency_ms=, i cui secchi sono:
 Un filo si legge in uscita da chi chiede verso chi risponde, con le
 etichette che Linkerd mette: il namespace e il Deployment di
 ciascuno, che sono quelli che Cartone ha scritto.
+
+** Traefik
+
+Traefik sta alla porta: vede solo le richieste che entrano dal mondo per
+un Ingress, e le conta per porta del Service, che Cartone chiama come il
+nodo e la porta. Gli errori sono le risposte =5xx=, e i tempi sono in
+secondi. Il negozio misurato da Traefik vede un filo solo:
+
+#+begin_src emacs-lisp :results output vector
+(let ((cretto (cretto-with-measure shop-cretto 'traefik)))
+  (dolist (wire (cretto-wires cretto))
+    (princ (format "%S <- %S\n" (nth 1 wire) (nth 2 wire))))
+  (princ (nth 2 (car (cretto-records cretto)))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+((shop web) http) <- ((world) www)
+sum(rate(traefik_service_requests_total{service="shop-web-http@kubernetes"}[5m]))
+#+end_example
+I pagamenti, che solo il web chiama, per Traefik non ci sono. Una
+promessa su di loro non si può leggere, e lo si dice:
+
+#+begin_src emacs-lisp :results output vector
+(princ (cartone-text (car (cretto-check (cretto-with-measure shop-cretto 'traefik)))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+-- a promise that cannot be seen ------------------------- shop/payments
+
+The promise at shop/payments, port api (which is shop/payments/api, port
+http) is on a port only asked from inside, and traefik counts only the
+requests that come in from the world.
+
+What the world is promised is read where the world comes in: the
+promises inside hold it up, and they count in the algebra as given. To
+see them, measure with a dialect that sees inside.
+
+Mended, the promise has:
+
+    :given t
+#+end_example
+** Come è installato
+
+I secchi dei tempi sono di chi installa il dialetto: Traefik ne ha
+quattro, se non gli si dice altro, e un =:p99= deve essere uno di essi.
+La misura li porta con sé, =(NOME . IMPOSTAZIONI)=:
+
+#+begin_src emacs-lisp
+(cretto-measured '(traefik :buckets (100 250 500 1000)) :buckets)
+#+end_src
+
+#+RESULTS:
+: (100 250 500 1000)
+
+Ciò che non si imposta resta del dialetto:
+
+#+begin_src emacs-lisp
+(cretto-measured '(traefik :buckets (100 250 500 1000)) :requests)
+#+end_src
+
+#+RESULTS:
+: "traefik_service_requests_total"
 
 * Le tre serie
 

@@ -4,31 +4,87 @@
 * Il budget che brucia
 
 Una promessa del 99,9% lascia fallire una richiesta su mille: è il suo
-/budget/, su 30 giorni. Un allarme non guarda se gli errori ci sono, ma a
-che velocità il budget si consuma. Se brucia 14,4 volte più in fretta di
-quanto dura, in un'ora se ne è andato il 2%, e in due giorni tutto.
+/budget/, sul periodo del cretto, 30 giorni se non si dice altro. Un
+allarme non guarda se gli errori ci sono, ma a che velocità il budget si
+consuma. Se su 30 giorni brucia 14,4 volte più in fretta di quanto dura,
+in un'ora se ne è andato il 2%, e in due giorni tutto.
 
 Ogni allarme guarda due finestre insieme: una lunga, perché un picco di un
 minuto non svegli nessuno, e una corta, perché l'allarme si spenga presto
-quando il guasto è finito. Sono le tre righe del /SRE workbook/:
+quando il guasto è finito. Sono le tre righe del /SRE workbook/, scritte
+come quota di budget che la finestra lunga spende:
 
 #+begin_src emacs-lisp :results output vector
-(princ "gravità  velocità  lunga  corta  quota\n")
-(pcase-dolist (`(,severity ,rate ,long ,short ,share) cretto-windows)
-  (princ (format "%-8s %8s  %5s  %5s  %4d%%\n" severity (cretto--decimal rate 10)
-                 (cretto--window long) (cretto--window short) share)))
+(princ "gravità  quota  lunga  corta\n")
+(pcase-dolist (`(,severity ,share ,long ,short) cretto-windows)
+  (princ (format "%-8s %4d%%  %5s  %5s\n" severity share (cretto--window long) (cretto--window short))))
 #+end_src
 
 #+RESULTS:
 #+begin_example
-gravità  velocità  lunga  corta  quota
-page         14.4     1h     5m     2%
-page            6     6h    30m     5%
-ticket          1     3d     6h    10%
+gravità  quota  lunga  corta
+page        2%     1h     5m
+page        5%     6h    30m
+ticket     10%     3d     6h
 #+end_example
 La quota è quanto budget è già andato quando l'allarme scatta, per un
 guasto che comincia di colpo. La legge =alarm-in-time= lo prova.
 
+* Il periodo
+
+La velocità non si scrive: viene dalla quota e dal periodo. Spendere il 2%
+in un'ora è 14,4 volte il ritmo che dura 30 giorni, ma 3,36 volte quello
+che dura una settimana. =cretto-burns= la dà per un periodo, in centesimi:
+
+#+begin_src emacs-lisp :results output vector
+(princ "giorni  gravità  velocità  lunga  quota\n")
+(dolist (days '(30 7))
+  (pcase-dolist (`(,severity ,rate ,long ,_) (cretto-burns days))
+    (princ (format "%6d  %-8s %8s  %5s  %4s%%\n" days severity (cretto--decimal rate 100)
+                   (cretto--window long) (cretto--decimal (round (* 100 (cretto-share days rate long))) 100)))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+giorni  gravità  velocità  lunga  quota
+    30  page         14.4     1h     2%
+    30  page            6     6h     5%
+    30  ticket          1     3d    10%
+     7  page         3.36     1h     2%
+     7  page          1.4     6h     5%
+     7  ticket          1     3d  42.86%
+#+end_example
+Su 30 giorni sono le velocità del workbook. Su una settimana il ticket
+dovrebbe bruciare meno di quanto il budget duri, e suonerebbe anche a una
+promessa mantenuta appena: la velocità non scende sotto 1, e il ticket è
+per una quota più grande. La legge =burns= lo prova per ogni periodo.
+
+Il periodo si scrive nel cretto, in giorni, e vale per tutte le sue
+promesse:
+
+#+begin_src emacs-lisp
+(cretto-period (cretto shop-system 'linkerd (cretto-promises shop-cretto) 7))
+#+end_src
+
+#+RESULTS:
+: 7
+
+Non può essere più corto della finestra più lunga, che il ticket guarda:
+
+#+begin_src emacs-lisp :results output vector
+(princ (cartone-text (car (cretto-check (cretto shop-system 'linkerd (cretto-promises shop-cretto) 2)))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+-- a period that cannot be a budget's ----------------------------- shop
+
+The promises of shop have a budget over 2 days.
+
+The period is in whole days, and at least 3: the slowest alarm looks
+back that far, and a budget shorter than its window cannot be read by
+it.
+#+end_example
 * Due obiettivi per promessa
 
 Una promessa ne contiene due: gli errori, sotto =:ok=, e la lentezza, sotto

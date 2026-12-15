@@ -1,9 +1,11 @@
 ;;; cretto-budget.el --- How much a promise may still fail, and whether a plan may go on  -*- lexical-binding: t; -*-
 
 ;;; Commentary:
-;; A promise of 99.9% lets one request in a thousand fail: that is its budget, over 30 days.
-;; What has been spent is read from the counts of the period (`cretto-budget'); the readings
-;; are values, brought by whoever asks Prometheus, so here nothing is asked of anyone.
+;; A promise of 99.9% lets one request in a thousand fail: that is its budget, over the period
+;; of the cretto, 30 days if it is not said (`cretto-period').  What has been spent is read from
+;; the counts of the period (`cretto-budget'); the readings are values, brought by whoever asks
+;; Prometheus, so here nothing is asked of anyone: that the period is kept there is theirs to
+;; see.
 ;;
 ;; The gate (`cretto-gate') is the policy of the budget, as a plan reads it: while a promise
 ;; has budget left, a change may go out; when one has spent it all, the plan stops there, and
@@ -65,7 +67,8 @@ budget stops it, and so does one with no reading."
      (seq-keep (pcase-lambda (`(budget ,key ,objective ,target ,bad ,total ,spent))
                  (when (and spent (>= spent 1000000))
                    (cartone-problem 'spent :at (car key) :key key :objective objective
-                                    :target target :bad bad :total total :spent spent)))
+                                    :target target :bad bad :total total :spent spent
+                                    :days (cretto-period cretto))))
                budgets))))
 
 (defun cretto--objective-text (objective target)
@@ -74,10 +77,10 @@ budget stops it, and so does one with no reading."
       (format "%s of the requests without errors" (cretto-percent-text target))
     "99 requests in 100 within its p99"))
 
-(cartone-deftext spent "a budget spent" (key objective target bad total spent)
-  (format "The promise at %s, %s, has spent %s of its budget of 30 days: %d requests of %d were %s, and %d were allowed."
+(cartone-deftext spent "a budget spent" (key objective target bad total spent days)
+  (format "The promise at %s, %s, has spent %s of its budget of %d days: %d requests of %d were %s, and %d were allowed."
           (cretto--key-text key) (cretto--objective-text objective target)
-          (cretto-percent-text spent) bad total (if (eq objective 'errors) "errors" "slow")
+          (cretto-percent-text spent) days bad total (if (eq objective 'errors) "errors" "slow")
           (/ (* total (- 1000000 target)) 1000000))
   "The plan stops here: what goes out now could only spend more. What mends it goes out by hand, or the plan waits for the budget to come back.")
 

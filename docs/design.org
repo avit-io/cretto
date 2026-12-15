@@ -15,11 +15,12 @@ una richiesta percorre un filo. Quindi:
 
 * Il modello
 
-Un cretto è un sistema chiuso di Cartone, il dialetto che lo misura, e le
-promesse:
+Un cretto è un sistema chiuso di Cartone, il dialetto che lo misura, le
+promesse, e il periodo del loro budget, in giorni:
 
 #+begin_src emacs-lisp :eval no
-(cretto SYSTEM MEASURE PROMISES)
+(cretto SYSTEM MEASURE PROMISES [PERIOD])        ; PERIOD: 30 se non si dice
+;; la misura: NOME, o (NOME :buckets SECCHI), il dialetto come è installato
 ;; una promessa: (CAMMINO PORTA :ok PERCENTUALE :p99 MS [:without PORTE] [:given t])
 #+end_src
 
@@ -82,26 +83,42 @@ in =:without= conta come il nome che il rimedio scriverebbe.
 
 Ogni promessa mantenuta ha due obiettivi, errori e lentezza (il p99 è una
 promessa del 99%), e per ciascuno tre allarmi del budget che brucia, su
-due finestre, come nel /SRE workbook/: 14,4 volte su 1h e 5m, 6 volte su 6h
-e 30m (pagina), 1 volta su 3d e 6h (ticket). Un allarme è un valore; il
+due finestre, come nel /SRE workbook/: la finestra lunga spende il 2% del
+budget in 1h (con 5m), il 5% in 6h (con 30m), e queste sono pagine; il
+10% in 3d (con 6h), ed è un ticket. La velocità viene dalla quota e dal
+periodo (=cretto-burns=): su 30 giorni è 14,4, 6 e 1; su una settimana
+3,36, 1,4 e 1, perché non scende mai sotto il ritmo che dura, e il
+periodo non è più corto della finestra più lunga. Un allarme è un valore; il
 PromQL e =cretto-fires-p= ne sono due letture, e le leggi provano la
 seconda: un guasto improvviso sveglia prima che sia andata la quota di
 budget per cui l'allarme c'è, e al tasso che il budget permette non suona
 niente.
 
-* Il dialetto
+* I dialetti
 
-Per ora uno: Linkerd. Le richieste in =response_total= (gli errori con
-=classification="failure"=), i tempi in =response_latency_ms=, i cui
-secchi decidono quali =:p99= si possono misurare. Linkerd conta per
-Deployment, non per porta (=one-door=), e vede solo http: postgres per lui
-è un flusso di byte (=unmeasured=, il cui rimedio è =:given t=). Un filo
-interno si legge in uscita da chi chiede; un filo verso il mondo in
-entrata a chi offre.
+Un dialetto è un valore (=cretto-dialects=): che cosa vede, come si
+chiamano le sue serie, che cosa è un errore, in che unità sono i tempi, e
+come si scelgono le richieste di una porta o di un filo. Una misura è il
+nome di un dialetto, o il dialetto come è installato, con le sue
+impostazioni: per ora i secchi dei tempi, che decidono quali =:p99= si
+possono misurare.
+
+- *Linkerd* vede ogni filo. Le richieste in =response_total= (gli errori
+  con =classification="failure"=), i tempi in =response_latency_ms=.
+  Conta per Deployment, non per porta (=one-door=), e vede solo http:
+  postgres per lui è un flusso di byte (=unmeasured=, il cui rimedio è
+  =:given t=). Un filo interno si legge in uscita da chi chiede; un filo
+  verso il mondo in entrata a chi offre.
+- *Traefik* vede solo i fili dal mondo, le richieste che entrano per un
+  Ingress: =traefik_service_requests_total=, per porta del Service (gli
+  errori con =code=~"5.."=), i tempi in secondi. Una promessa su una porta
+  che solo l'interno chiede non si può leggere (=unmeasured=, =:why
+  inside=): regge l'algebra come data per buona. È il dialetto di chi ha
+  solo l'Ingress, e il primo passo per chi comincia da lì.
 
 * Il bordo
 
-Cretto non chiede niente a nessuno. I conteggi dei 30 giorni sono valori
+Cretto non chiede niente a nessuno. I conteggi del periodo sono valori
 che porta chi interroga Prometheus; il cancello li legge e risponde con
 dei problemi o con niente. Il posto naturale è il piano di Concione, prima
 di applicare.

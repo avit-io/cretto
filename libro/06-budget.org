@@ -5,7 +5,10 @@
 
 Ciò che si è speso si legge dai conteggi del periodo: le richieste, quelle
 fallite, quelle lente. Le letture sono valori che porta chi interroga
-Prometheus; qui non si chiede niente a nessuno.
+Prometheus; qui non si chiede niente a nessuno. Il periodo è quello del cretto,
+30 giorni se non si dice altro (capitolo 5), e i conteggi devono essere
+di tutto il periodo: se Prometheus tiene meno, si accorcia il periodo, o
+i conteggi si prendono da chi li tiene più a lungo.
 
 #+begin_src emacs-lisp :results output vector
 (let ((readings '((((shop) www) :total 1000000 :failed 400 :slow 2000)

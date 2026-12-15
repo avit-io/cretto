@@ -8,17 +8,18 @@
 ;; (`cretto-unseen').
 ;;
 ;; Each promise that is kept has its alarms, and only those: errors and slowness, each read as
-;; the speed at which the budget of 30 days is spent, over two windows at once (the burn rates
-;; of the SRE workbook).  An alarm is a value (`cretto-alerts'); its PromQL is a reading of it,
-;; and `cretto-fires-p' another, which the laws try.
+;; the speed at which the budget of the period is spent, over two windows at once (the burn
+;; rates of the SRE workbook, `cretto-burns').  An alarm is a value (`cretto-alerts'); its
+;; PromQL is a reading of it, and `cretto-fires-p' another, which the laws try.
 ;;
 ;; The resources are Prometheus Operator's: one PrometheusRule (`cretto-rule'), with the
 ;; recording rules of the wires and the alerting rules of the promises, in the namespace of the
 ;; system.  The dashboard is Grafana's (`cretto-quadro'): a row for each wire.
 ;;
-;; The dialect, for now, is Linkerd's: response_total, with classification="failure" for the
-;; errors, and response_latency_ms for the times.  Linkerd counts the requests of a workload,
-;; not of a port, and the world's requests are those that come in to who provides.
+;; What the series are called, and which wires can be seen, is the dialect's
+;; (`cretto-dialects').  Linkerd sees every wire, from who asks to who answers, and counts the
+;; requests of a workload, not of a port.  Traefik sees only the wires from the world, the
+;; requests that come in through an Ingress, and counts them by the port of the Service.
 
 ;;; Code:
 
@@ -37,24 +38,45 @@
 (defun cretto--workload (path) "The Deployment of the node at PATH." (symbol-name (car (last path))))
 (defun cretto--dotted (path) "PATH with dots, as Cartone's labels write it." (mapconcat #'symbol-name path "."))
 
-;;;; Selectors
+;;;; The selectors of the dialects
 
-(defun cretto--inbound (path)
-  "The requests that come in to the node at PATH, as Linkerd labels them."
+(defun cretto--linkerd-inbound (path _port)
+  "The requests that come in to the node at PATH, as Linkerd labels them.
+All its ports together: Linkerd counts a workload."
   `(("direction" . "inbound") ("namespace" . ,(cretto--namespace path))
     ("deployment" . ,(cretto--workload path))))
 
-(defun cretto--outbound (consumer provider)
-  "The requests from the node at CONSUMER to the node at PROVIDER."
+(defun cretto--linkerd-outbound (consumer provider)
+  "The requests from the node at CONSUMER to the node at PROVIDER, for Linkerd."
   `(("direction" . "outbound") ("namespace" . ,(cretto--namespace consumer))
     ("deployment" . ,(cretto--workload consumer))
     ("dst_namespace" . ,(cretto--namespace provider)) ("dst_deployment" . ,(cretto--workload provider))))
 
+(defun cretto--traefik-inbound (path port)
+  "The requests from the world to PORT of the node at PATH, for Traefik.
+Traefik names the service of an Ingress after the namespace, the Service and its
+port, which Cartone names after the node and the port; @kubernetes is the
+provider of Ingresses."
+  `(("service" . ,(format "%s-%s-%s@kubernetes" (cretto--namespace path) (cretto--workload path) port))))
+
+(defun cretto--selector (measure word &rest args)
+  "The matchers that the selector WORD of the dialect of MEASURE gives of ARGS."
+  (apply (cretto-measured measure word) args))
+
 (defun cretto--series (name selector &rest more)
   "The series NAME picked by SELECTOR and MORE matchers, as PromQL."
   (format "%s{%s}" name
-          (mapconcat (pcase-lambda (`(,label . ,value)) (format "%s=%S" label value))
+          (mapconcat (lambda (matcher)
+                       (pcase matcher
+                         (`(,label :regex ,re) (format "%s=~%S" label re))
+                         (`(,label . ,value) (format "%s=%S" label value))))
                      (append selector more) ",")))
+
+(defun cretto--le (measure ms)
+  "The bound MS, in milliseconds, as the dialect of MEASURE writes it in le."
+  (if (eq (cretto-measured measure :unit) 's)
+      (cretto--decimal ms 1000)
+    (number-to-string ms)))
 
 (defun cretto--window (minutes)
   "MINUTES as PromQL writes a range: 5m, 1h, 3d."
@@ -62,26 +84,40 @@
         ((zerop (% minutes 60)) (format "%dh" (/ minutes 60)))
         (t (format "%dm" minutes))))
 
+(defun cretto--decimal (numerator denominator)
+  "NUMERATOR over DENOMINATOR, a power of ten, as a decimal: 0.0072."
+  (let* ((digits (1- (length (number-to-string denominator))))
+         (text (format (format "%%d.%%0%dd" digits) (/ numerator denominator) (% numerator denominator))))
+    (string-trim-right (string-trim-right text "0+") "\\.")))
+
 ;;;; The wires
+
+(defun cretto-seen-p (measure edge)
+  "Whether the dialect of MEASURE sees EDGE of a graph.
+It sees its protocol, and from where it comes: inside, or from the world."
+  (and (memq (nth 3 edge) (cretto-measured measure :protocols))
+       (or (eq (cretto-measured measure :sees) 'all)
+           (equal (car (nth 2 edge)) '(world)))))
 
 (defun cretto-wires (cretto)
   "The wires of CRETTO that are watched.
 Each is (wire PROVIDER CONSUMER PROTOCOL SELECTOR).  They are the edges of
-the graph whose protocol the dialect sees.  A wire to the world is read on the
-requests that come in to who provides."
-  (let ((protocols (cretto-dialect (cretto-measure cretto) :protocols)))
-    (seq-keep (pcase-lambda (`(edge ,provider ,consumer ,protocol))
-                (when (memq protocol protocols)
-                  (list 'wire provider consumer protocol
-                        (if (equal (car consumer) '(world))
-                            (cretto--inbound (car provider))
-                          (cretto--outbound (car consumer) (car provider))))))
+the graph that the dialect sees.  A wire to the world is read on the requests
+that come in to who provides."
+  (let ((measure (cretto-measure cretto)))
+    (seq-keep (lambda (edge)
+                (pcase-let ((`(edge ,provider ,consumer ,protocol) edge))
+                  (when (cretto-seen-p measure edge)
+                    (list 'wire provider consumer protocol
+                          (if (equal (car consumer) '(world))
+                              (cretto--selector measure :inbound (car provider) (cadr provider))
+                            (cretto--selector measure :outbound (car consumer) (car provider)))))))
               (nth 2 (cretto-graph cretto)))))
 
 (defun cretto-unseen (cretto)
   "The edges of CRETTO that the dialect cannot see, as Cartone writes them."
-  (let ((protocols (cretto-dialect (cretto-measure cretto) :protocols)))
-    (seq-remove (lambda (edge) (memq (nth 3 edge) protocols)) (nth 2 (cretto-graph cretto)))))
+  (seq-remove (lambda (edge) (cretto-seen-p (cretto-measure cretto) edge))
+              (nth 2 (cretto-graph cretto))))
 
 (defun cretto--wire-labels (wire)
   "The labels of the series of WIRE."
@@ -94,37 +130,51 @@ requests that come in to who provides."
   '((rate "cretto:wire_requests:rate5m" "reqps")
     (errors "cretto:wire_errors:rate5m" "reqps")
     (duration "cretto:wire_latency_ms:p99_5m" "ms"))
-  "The three series of a wire: what each is, its name, its unit.")
+  "The three series of a wire: what each is, its name, its unit.
+They are the same in every dialect: the p99 is in milliseconds.")
 
 (defun cretto-records (cretto)
   "The recording rules of the wires of CRETTO, three a wire.
 Each is (record NAME EXPR LABELS)."
-  (seq-mapcat
-   (lambda (wire)
-     (let ((selector (nth 4 wire)) (labels (cretto--wire-labels wire)))
-       (seq-map (pcase-lambda (`(,what ,name ,_))
-                  (list 'record name
-                        (pcase what
-                          ('rate (format "sum(rate(%s[5m]))" (cretto--series "response_total" selector)))
-                          ('errors (format "sum(rate(%s[5m]))"
-                                           (cretto--series "response_total" selector '("classification" . "failure"))))
-                          ('duration (format "histogram_quantile(0.99, sum by (le) (rate(%s[5m])))"
-                                             (cretto--series "response_latency_ms_bucket" selector))))
-                        labels))
-                cretto-red)))
-   (cretto-wires cretto)))
+  (let* ((measure (cretto-measure cretto))
+         (requests (cretto-measured measure :requests))
+         (times (concat (cretto-measured measure :times) "_bucket"))
+         ;; The p99 is said in milliseconds, whatever the unit of the dialect.
+         (scale (if (eq (cretto-measured measure :unit) 's) "1000 * " "")))
+    (seq-mapcat
+     (lambda (wire)
+       (let ((selector (nth 4 wire)) (labels (cretto--wire-labels wire)))
+         (seq-map (pcase-lambda (`(,what ,name ,_))
+                    (list 'record name
+                          (pcase what
+                            ('rate (format "sum(rate(%s[5m]))" (cretto--series requests selector)))
+                            ('errors (format "sum(rate(%s[5m]))"
+                                             (apply #'cretto--series requests selector
+                                                    (cretto-measured measure :failed))))
+                            ('duration (format "%shistogram_quantile(0.99, sum by (le) (rate(%s[5m])))"
+                                               scale (cretto--series times selector))))
+                          labels))
+                  cretto-red)))
+     (cretto-wires cretto))))
 
 ;;;; The alarms
 
-(defconst cretto-windows
-  '((page 144 60 5 2) (page 60 360 30 5) (ticket 10 4320 360 10))
-  "The alarms of a promise, for each of its budgets.
-Each is (SEVERITY RATE LONG SHORT SHARE): it fires when the budget is spent
-RATE tenths as fast as it lasts, over the LONG and the SHORT window, in minutes;
-it fires before SHARE in a hundred of the budget of 30 days is gone.")
+(defun cretto-burns (days)
+  "The alarms of a promise whose budget is of DAYS days, with their speed.
+Each is (SEVERITY RATE LONG SHORT): it fires when the budget is spent RATE
+hundredths as fast as it lasts, over the LONG and the SHORT window.  RATE is
+SHARE of the period over LONG, rounded down, so the alarm fires no later than
+SHARE is gone; and it is at least 100, so that a promise kept just so wakes no
+one.  Over 30 days the speeds are the workbook's: 14.4, 6 and 1."
+  (seq-map (pcase-lambda (`(,severity ,share ,long ,short))
+             (list severity (max 100 (/ (* share days 1440) long)) long short))
+           cretto-windows))
 
-(defconst cretto-period (* 30 1440)
-  "The period of a promise, in minutes: 30 days.")
+(defun cretto-share (days rate long)
+  "The share of a budget of DAYS days, in a hundred, RATE spends in LONG minutes.
+It is the share an alarm is for: at most the share of `cretto-windows', and
+more only where the speed could not go lower."
+  (/ (* rate long) (* days 1440.0)))
 
 (defun cretto--objectives (promise)
   "The objectives of PROMISE: (errors TARGET) and (slow TARGET), in ppm.
@@ -139,46 +189,46 @@ The p99 is an objective too: 99 requests in 100 within it."
 
 (defun cretto-alerts (cretto)
   "The alarms of the kept promises of CRETTO.
-Each is (alert NAME ORIGIN KEY OBJECTIVE TARGET SEVERITY RATE LONG SHORT P99):
-TARGET in ppm, RATE in tenths, LONG and SHORT in minutes."
-  (seq-mapcat
-   (pcase-lambda (`(,origin . ,promise))
-     (when (cretto-kept-p promise)
-       (seq-mapcat (pcase-lambda (`(,objective ,target))
-                     (seq-map (pcase-lambda (`(,severity ,rate ,long ,short ,_))
-                                (list 'alert (cretto--name origin objective long) origin (cretto-key promise)
-                                      objective target severity rate long short (cretto-word promise :p99)))
-                              cretto-windows))
-                   (cretto--objectives promise))))
-   (cretto-landed cretto)))
-
-(defun cretto--decimal (numerator denominator)
-  "NUMERATOR over DENOMINATOR, a power of ten, as a decimal: 0.0072."
-  (let* ((digits (1- (length (number-to-string denominator))))
-         (text (format (format "%%d.%%0%dd" digits) (/ numerator denominator) (% numerator denominator))))
-    (string-trim-right (string-trim-right text "0+") "\\.")))
+Each is (alert NAME ORIGIN KEY OBJECTIVE TARGET SEVERITY RATE LONG SHORT P99
+DAYS MEASURE): TARGET in ppm, RATE in hundredths, LONG and SHORT in minutes,
+DAYS the period of the budget, MEASURE the dialect that reads it.  An alarm
+carries what it needs to be read: its PromQL is of the alarm alone."
+  (let ((days (cretto-period cretto)) (measure (cretto-measure cretto)))
+    (seq-mapcat
+     (pcase-lambda (`(,origin . ,promise))
+       (when (cretto-kept-p promise)
+         (seq-mapcat (pcase-lambda (`(,objective ,target))
+                       (seq-map (pcase-lambda (`(,severity ,rate ,long ,short))
+                                  (list 'alert (cretto--name origin objective long) origin (cretto-key promise)
+                                        objective target severity rate long short (cretto-word promise :p99)
+                                        days measure))
+                                (cretto-burns days)))
+                     (cretto--objectives promise))))
+     (cretto-landed cretto))))
 
 (defun cretto-threshold (alert)
   "The error ratio above which ALERT fires, as a decimal."
   (pcase-let ((`(alert ,_ ,_ ,_ ,_ ,target ,_ ,rate . ,_) alert))
-    (cretto--decimal (* rate (- 1000000 target)) 10000000)))
+    (cretto--decimal (* rate (- 1000000 target)) 100000000)))
 
 (defun cretto--ratio (alert minutes)
   "The error ratio of ALERT over MINUTES, as PromQL."
-  (pcase-let* ((`(alert ,_ ,origin ,_ ,objective ,_ ,_ ,_ ,_ ,_ ,p99) alert)
-               (selector (cretto--inbound (car origin)))
+  (pcase-let* ((`(alert ,_ ,origin ,_ ,objective ,_ ,_ ,_ ,_ ,_ ,p99 ,_ ,measure) alert)
+               (selector (cretto--selector measure :inbound (car origin) (cadr origin)))
+               (requests (cretto-measured measure :requests))
+               (times (cretto-measured measure :times))
                (window (cretto--window minutes)))
     (pcase objective
       ('errors (format "sum(rate(%s[%s])) / sum(rate(%s[%s]))"
-                       (cretto--series "response_total" selector '("classification" . "failure")) window
-                       (cretto--series "response_total" selector) window))
+                       (apply #'cretto--series requests selector (cretto-measured measure :failed)) window
+                       (cretto--series requests selector) window))
       ('slow (format "1 - sum(rate(%s[%s])) / sum(rate(%s[%s]))"
-                     (cretto--series "response_latency_ms_bucket" selector (cons "le" (number-to-string p99))) window
-                     (cretto--series "response_latency_ms_count" selector) window)))))
+                     (cretto--series (concat times "_bucket") selector (cons "le" (cretto--le measure p99))) window
+                     (cretto--series (concat times "_count") selector) window)))))
 
 (defun cretto-expr (alert)
   "ALERT as PromQL: both windows above the threshold."
-  (pcase-let ((`(alert ,_ ,_ ,_ ,_ ,_ ,_ ,_ ,long ,short ,_) alert)
+  (pcase-let ((`(alert ,_ ,_ ,_ ,_ ,_ ,_ ,_ ,long ,short . ,_) alert)
               (threshold (cretto-threshold alert)))
     (format "(%s) > %s and (%s) > %s"
             (cretto--ratio alert long) threshold (cretto--ratio alert short) threshold)))
@@ -186,21 +236,21 @@ TARGET in ppm, RATE in tenths, LONG and SHORT in minutes."
 (defun cretto-fires-p (alert ratio)
   "Whether ALERT fires when RATIO is the error ratio.
 RATIO is a function of a window, in minutes."
-  (pcase-let ((`(alert ,_ ,_ ,_ ,_ ,target ,_ ,rate ,long ,short ,_) alert))
-    (let ((threshold (/ (* rate (- 1000000 target)) 1e7)))
+  (pcase-let ((`(alert ,_ ,_ ,_ ,_ ,target ,_ ,rate ,long ,short . ,_) alert))
+    (let ((threshold (/ (* rate (- 1000000 target)) 1e8)))
       (and (> (funcall ratio long) threshold) (> (funcall ratio short) threshold)))))
 
 (defun cretto-summary (alert)
   "What ALERT says to who is woken: in the words of the term."
-  (pcase-let ((`(alert ,_ ,origin ,key ,objective ,target ,_ ,rate ,long ,_ ,p99) alert))
-    (format "%s promises %s; over %s %s spending its budget %sas fast as it lasts: at this rate the budget of 30 days is gone in %d hours."
+  (pcase-let ((`(alert ,_ ,origin ,key ,objective ,target ,_ ,rate ,long ,_ ,p99 ,days ,_) alert))
+    (format "%s promises %s; over %s %s spending its budget %sas fast as it lasts: at this rate the budget of %d days is gone in %d hours."
             (cretto--key-text key origin)
             (if (eq objective 'errors) (format "%s of the requests without errors" (cretto-percent-text target))
               (format "99 requests in 100 within %s ms" p99))
             (cretto--window long)
             (if (eq objective 'errors) "the errors are" "the slow requests are")
-            (if (= rate 10) "" (format "%s times " (cretto--decimal rate 10)))
-            (/ 7200 rate))))
+            (if (= rate 100) "" (format "%s times " (cretto--decimal rate 100)))
+            days (/ (* days 24 100) rate))))
 
 ;;;; The resources
 

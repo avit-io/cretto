@@ -9,8 +9,11 @@ volte, una scatola con un'unità dentro; poi promette ogni porta, in un
 ordine dei nodi scelto a caso: un nodo poggia solo su quelli prima di lui,
 e fa a meno degli altri, quindi non ci sono anelli. Ogni promessa è il
 massimo di ciò su cui poggia per una promessa sua; ogni p99 la somma dei
-loro e un tempo suo, alzato a un secchio. Un secondo generatore rompe
-ciascuna in un modo solo.
+loro e un tempo suo, alzato a un secchio. Il dialetto, con le sue
+impostazioni o senza, e il periodo sono scelti a caso anche loro; ciò che
+il dialetto non vede è dato per buono. Un secondo generatore rompe ciascuna
+in un modo solo, o rompe il cretto: il nome del dialetto, i suoi secchi,
+il periodo.
 
 #+begin_src emacs-lisp :results output vector
 (require 'cretto-test (expand-file-name "../test/cretto-test.el"))
@@ -24,7 +27,9 @@ cretto-law-whole              The crettos that are generated have no problem.
 cretto-law-series             The promise of a series does not depend on its order, and is at most each of its own.
 cretto-law-hiding             A promise on a box is the promise of the port inside: written on the unit, the alarms are the same.
 cretto-law-coverage           Each wire the dialect sees has its rate, its errors and its duration, and no wire has more.
+cretto-law-dialect            Every series and every alarm reads the dialect of its cretto, and no other.
 cretto-law-no-noise           Each kept promise has its six alarms, and no alarm is for anything else.
+cretto-law-burns              Over 30 days the speeds are the workbook's; over any period none is below the speed that lasts, and an alarm is for no more of the budget than its share, but where that speed holds it up.
 cretto-law-alarm-in-time      An error ratio that goes up at once wakes someone before the share of the budget its alarm is for is gone.
 cretto-law-alarm-quiet        A promise kept just so wakes no one: at the error ratio its budget allows, no alarm fires.
 cretto-law-gate-at-the-edge   One request less than the budget allows lets the plan go; as many as it allows, and at least one, stop it; no reading stops it once a promise.
@@ -42,13 +47,19 @@ cretto-law-said-where         Every problem is said, under a title, with its pla
   allarmi.
 - =coverage=: ogni filo che il dialetto vede ha le sue tre serie, e
   nessun filo ne ha di più.
+- =dialect=: ogni serie e ogni allarme leggono il dialetto del loro
+  cretto, e nessun altro.
 - =no-noise=: ogni promessa mantenuta ha i suoi sei allarmi, e nessun
   allarme è per altro.
 
 * Gli allarmi e il budget
 
+- =burns=: su 30 giorni le velocità sono quelle del workbook; su ogni
+  periodo nessuna è sotto il ritmo che dura, e un allarme non è per più
+  budget della sua quota, se non dove quel ritmo lo tiene su.
 - =alarm-in-time=: un tasso di errori che sale di colpo sveglia qualcuno
-  prima che sia andata la quota di budget per cui l'allarme c'è.
+  prima che sia andata la quota di budget per cui l'allarme c'è, su ogni
+  periodo.
 - =alarm-quiet=: al tasso che il budget permette, nessun allarme suona.
 - =gate-at-the-edge=: una richiesta in meno di quante il budget permette
   lascia andare il piano; tante quante, e almeno una, lo fermano.
@@ -62,7 +73,7 @@ cretto-law-said-where         Every problem is said, under a title, with its pla
   posto sbagliato lasciava «senza promessa» chi poggiava su di lei. Ora
   entrambe contano per ciò che il loro rimedio scriverebbe.
 - =mend=: dove c'è un rimedio, la promessa rimediata non ha problemi; un
-  nome sbagliato, una promessa tolta da «data per buona» o spostata fuori
-  da un secchio tornano a ciò che erano.
+  nome sbagliato, anche del dialetto, una promessa tolta da «data per
+  buona» o spostata fuori da un secchio tornano a ciò che erano.
 - =mended-typos=: un nome sbagliato ha sempre il suo rimedio.
 - =said-where=: ogni problema si dice, con un titolo e il suo posto.
