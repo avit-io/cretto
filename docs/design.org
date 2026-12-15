@@ -1,0 +1,114 @@
+#+title: Cretto: il disegno
+#+subtitle: Promesse sulle porte di un cartone, e RED come loro misura
+
+* L'idea
+
+Il mondo SRE parte di solito dalle metriche: ce ne sono tante, e bisogna
+indovinare quali contano. Qui si parte dal sistema. Cartone sa già chi
+chiede a chi; RED (Rate, Errors, Duration) è il metodo delle richieste, e
+una richiesta percorre un filo. Quindi:
+
+- *che cosa misurare* è il cablaggio;
+- *che cosa promettere* sta sulle porte, dove Cartone le scrive;
+- *quando svegliare qualcuno* e *se un piano può andare avanti* sono
+  letture delle promesse.
+
+* Il modello
+
+Un cretto è un sistema chiuso di Cartone, il dialetto che lo misura, e le
+promesse:
+
+#+begin_src emacs-lisp :eval no
+(cretto SYSTEM MEASURE PROMISES)
+;; una promessa: (CAMMINO PORTA :ok PERCENTUALE :p99 MS [:without PORTE] [:given t])
+#+end_src
+
+Il cammino è quello di un'unità o di una scatola. Una scatola non
+risponde: risponde la porta di un'unità che un filo porta alla sua.
+=cretto-origin= la segue attraverso i bordi, anche quando la scatola passa
+dritta ciò che richiede. Così una promessa su una scatola è la promessa
+della porta dentro, e la legge =hiding= lo prova.
+
+* L'algebra
+
+Una promessa su una porta di un nodo poggia sulle porte che alimentano ciò
+che il nodo richiede, tranne quelle in =:without=. È un controllo locale,
+come un tipo:
+
+| obiettivo | in serie                    | il controllo                          |
+|-----------+-----------------------------+---------------------------------------|
+| =:ok=     | si moltiplica               | al più il prodotto di ciò su cui poggia |
+| =:p99=    | si somma (come budget)      | almeno la somma di ciò su cui poggia  |
+
+Le percentuali si contano in parti per milione, e il prodotto si
+arrotonda una volta sola, per difetto: non dipende dall'ordine. La somma
+dei p99 non è statistica (i quantili di una somma non sono la somma dei
+quantili), ma una regola di progetto. Un anello di promesse che poggiano
+l'una sull'altra non ha un tempo, e si dice come anello.
+
+=:given t= è una promessa che mantiene qualcun altro: entra nell'algebra e
+non fa allarmi.
+
+* Gli errori
+
+Come in Cartone: un problema è un valore =(KIND :at CAMMINO ...)=, il suo
+testo è =cartone-text=, una causa dà un problema, e il rimedio quando è
+uno è un valore che =cretto-mend= applica:
+
+| rimedio                     | che cosa fa                             |
+|-----------------------------+-----------------------------------------|
+| =(rekey VECCHIA NUOVA)=     | sposta la promessa                      |
+| =(set CHIAVE PAROLA VALORE)= | cambia una parola                       |
+| =(without CHIAVE VECCHIO NUOVO)= | corregge un nome in =:without=     |
+| =(measure NOME)=            | cambia il dialetto                      |
+
+Una promessa scritta nel posto sbagliato conta dove il rimedio la
+metterebbe; una scritta male tiene comunque il suo posto; un nome sbagliato
+in =:without= conta come il nome che il rimedio scriverebbe.
+
+* Le letture
+
+| lettura         | funzione                             |
+|-----------------+--------------------------------------|
+| problemi        | =cretto-check=                        |
+| fili guardati   | =cretto-wires=, =cretto-unseen=       |
+| serie           | =cretto-records=                      |
+| allarmi         | =cretto-alerts=, =cretto-expr=, =cretto-fires-p= |
+| risorsa         | =cretto-rule=, =cretto-yaml=          |
+| quadro          | =cretto-quadro= (Grafana)             |
+| budget          | =cretto-budget=, =cretto-gate=        |
+
+* Gli allarmi
+
+Ogni promessa mantenuta ha due obiettivi, errori e lentezza (il p99 è una
+promessa del 99%), e per ciascuno tre allarmi del budget che brucia, su
+due finestre, come nel /SRE workbook/: 14,4 volte su 1h e 5m, 6 volte su 6h
+e 30m (pagina), 1 volta su 3d e 6h (ticket). Un allarme è un valore; il
+PromQL e =cretto-fires-p= ne sono due letture, e le leggi provano la
+seconda: un guasto improvviso sveglia prima che sia andata la quota di
+budget per cui l'allarme c'è, e al tasso che il budget permette non suona
+niente.
+
+* Il dialetto
+
+Per ora uno: Linkerd. Le richieste in =response_total= (gli errori con
+=classification="failure"=), i tempi in =response_latency_ms=, i cui
+secchi decidono quali =:p99= si possono misurare. Linkerd conta per
+Deployment, non per porta (=one-door=), e vede solo http: postgres per lui
+è un flusso di byte (=unmeasured=, il cui rimedio è =:given t=). Un filo
+interno si legge in uscita da chi chiede; un filo verso il mondo in
+entrata a chi offre.
+
+* Il bordo
+
+Cretto non chiede niente a nessuno. I conteggi dei 30 giorni sono valori
+che porta chi interroga Prometheus; il cancello li legge e risponde con
+dei problemi o con niente. Il posto naturale è il piano di Concione, prima
+di applicare.
+
+* Che cosa non c'è
+
+- Il dialetto di OpenTelemetry.
+- =promtool test rules= nella CI: gli allarmi sono provati come valori.
+- USE: la saturazione è dei nodi, e sarà una seconda lettura.
+- Il pentimento: i postmortem e la deriva, un modulo a parte.

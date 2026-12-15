@@ -1,0 +1,68 @@
+#+title: Le leggi
+#+property: header-args:emacs-lisp :results value verbatim :lexical yes
+
+* Come sono provate
+
+Le leggi sono test di ERT fatti con =sinopia-law=: ciascuna prova cento
+casi generati. Il generatore fa sistemi di Cartone con unità in cima e, a
+volte, una scatola con un'unità dentro; poi promette ogni porta, in un
+ordine dei nodi scelto a caso: un nodo poggia solo su quelli prima di lui,
+e fa a meno degli altri, quindi non ci sono anelli. Ogni promessa è il
+massimo di ciò su cui poggia per una promessa sua; ogni p99 la somma dei
+loro e un tempo suo, alzato a un secchio. Un secondo generatore rompe
+ciascuna in un modo solo.
+
+#+begin_src emacs-lisp :results output vector
+(require 'cretto-test (expand-file-name "../test/cretto-test.el"))
+(dolist (law (append cretto-laws cretto-alarm-laws cretto-problem-laws))
+  (princ (format "%-29s %s\n" (sinopia-law-name law) (sinopia-law-doc law))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+cretto-law-whole              The crettos that are generated have no problem.
+cretto-law-series             The promise of a series does not depend on its order, and is at most each of its own.
+cretto-law-hiding             A promise on a box is the promise of the port inside: written on the unit, the alarms are the same.
+cretto-law-coverage           Each wire the dialect sees has its rate, its errors and its duration, and no wire has more.
+cretto-law-no-noise           Each kept promise has its six alarms, and no alarm is for anything else.
+cretto-law-alarm-in-time      An error ratio that goes up at once wakes someone before the share of the budget its alarm is for is gone.
+cretto-law-alarm-quiet        A promise kept just so wakes no one: at the error ratio its budget allows, no alarm fires.
+cretto-law-gate-at-the-edge   One request less than the budget allows lets the plan go; as many as it allows, and at least one, stop it; no reading stops it once a promise.
+cretto-law-one-cause          A cretto broken in one way has one problem, and of the kind of the breaking.
+cretto-law-mend               Where a problem has a mend, the mended cretto has no problem; a typo, or a promise only made given or put off a bucket, is mended to what it was.
+cretto-law-mended-typos       A typo always has its mend.
+cretto-law-said-where         Every problem is said, under a title, with its place.
+#+end_example
+* Le promesse
+
+- =whole= controlla il generatore: ciò che fa non ha problemi.
+- =series=: il prodotto non dipende dall'ordine, ed è al più ciascuno dei
+  suoi fattori.
+- =hiding=: promettere sulla scatola o sull'unità dentro dà gli stessi
+  allarmi.
+- =coverage=: ogni filo che il dialetto vede ha le sue tre serie, e
+  nessun filo ne ha di più.
+- =no-noise=: ogni promessa mantenuta ha i suoi sei allarmi, e nessun
+  allarme è per altro.
+
+* Gli allarmi e il budget
+
+- =alarm-in-time=: un tasso di errori che sale di colpo sveglia qualcuno
+  prima che sia andata la quota di budget per cui l'allarme c'è.
+- =alarm-quiet=: al tasso che il budget permette, nessun allarme suona.
+- =gate-at-the-edge=: una richiesta in meno di quante il budget permette
+  lascia andare il piano; tante quante, e almeno una, lo fermano.
+
+* Gli errori
+
+- =one-cause=: una promessa rotta in un modo ha un problema solo, del
+  tipo del modo. Ha trovato un errore nel primo prototipo: un nome
+  sbagliato in =:without= apriva un anello che non c'era. Un esempio ne
+  aveva trovato un altro dello stesso genere: una promessa scritta nel
+  posto sbagliato lasciava «senza promessa» chi poggiava su di lei. Ora
+  entrambe contano per ciò che il loro rimedio scriverebbe.
+- =mend=: dove c'è un rimedio, la promessa rimediata non ha problemi; un
+  nome sbagliato, una promessa tolta da «data per buona» o spostata fuori
+  da un secchio tornano a ciò che erano.
+- =mended-typos=: un nome sbagliato ha sempre il suo rimedio.
+- =said-where=: ogni problema si dice, con un titolo e il suo posto.

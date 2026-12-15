@@ -1,0 +1,53 @@
+#+title: La guida
+#+subtitle: Che cosa scrivere, caso per caso
+#+property: header-args:emacs-lisp :results value verbatim :lexical yes
+
+I capitoli dicono perché; qui si dice che cosa scrivere. Ogni caso
+rimanda al capitolo che lo spiega.
+
+* Promettere al mondo
+
+Sulla porta della scatola in cima, quella che va al mondo (capitolo 1):
+
+#+begin_src emacs-lisp :eval no
+(cretto* shop-system
+  :promises '(((shop) www :ok 99.9 :p99 300)))
+#+end_src
+
+* Promettere a chi sta dentro
+
+Sulla porta della scatola che si vuole promettere, non sull'unità: si
+rifà l'interno e la promessa resta (capitolo 1).
+
+* Un database gestito, un fornitore
+
+=:given t=, con la promessa del loro contratto: conta per chi poggia su di
+loro, e non fa allarmi (capitolo 2).
+
+* Una cache, un ripiego, una coda
+
+=:without= con le porte su cui la promessa non poggia (capitolo 2). Se
+c'è un anello, è così che lo si apre.
+
+* Un p99 tra due secchi
+
+Si prende il secchio sopra: =cretto-check= lo propone (capitolo 3).
+
+* Le risorse
+
+=cretto-yaml= per la =PrometheusRule=, da applicare con il resto;
+=(json-encode (cretto-quadro c))= per la dashboard (capitolo 4).
+
+* Sapere che cosa non va
+
+=cretto-check=, e =cartone-report= per leggerlo; =cretto-mend= applica un
+rimedio (capitolo 3).
+
+#+begin_src emacs-lisp :eval no
+(princ (cartone-report (cretto-check c)))
+#+end_src
+
+* Prima di applicare
+
+=cretto-gate= con i conteggi dei 30 giorni: nil vuol dire avanti
+(capitolo 6).

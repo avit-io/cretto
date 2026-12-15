@@ -1,0 +1,234 @@
+#+title: Gli errori
+#+property: header-args:emacs-lisp :results value verbatim :lexical yes
+
+* Le regole di Cartone
+
+Cretto dice ciò che non torna come lo dice Cartone, con gli stessi mezzi
+(=cartone-text=, =cartone-report=) e le stesse quattro regole:
+
+1. *Dice dove*: il cammino come è scritto nella promessa, e dove atterra
+   se è un altro.
+2. *Dice che cosa ha trovato e che cosa si aspettava*, e che cosa c'è
+   invece.
+3. *Una causa, un problema.* Una promessa scritta nel posto sbagliato
+   conta dove il suo rimedio la metterebbe, e chi poggia su di lei non è
+   anche «senza promessa».
+4. *Quando il rimedio è uno, lo dà*, come valore, e =cretto-mend= lo
+   applica.
+
+Se il sistema stesso non va, i problemi sono quelli di Cartone, e vengono
+da soli: prima si cabla, poi si promette.
+
+* Una promessa troppo alta
+
+Il fronte web promette il 99,99%, e poggia sui pagamenti, che promettono
+il 99,95%:
+
+#+begin_src emacs-lisp :results output vector
+(princ (cartone-report
+        (cretto-check (cretto-update shop-cretto '((shop) www) (lambda (p) (cretto-set p :ok 99.99))))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+-- a promise higher than what it rests on ------------------------- shop
+
+The promise at shop, port www (which is shop/web, port http) is 99.99%
+of the requests, and it rests on:
+
+    shop/payments/api, port http         99.95%
+
+In series the good requests multiply: 99.95% is the most it can
+promise. Lower the promise, or say, with :without, which of them it does
+without.
+
+Mended, the promise has:
+
+    :ok 99.95
+#+end_example
+Il problema è un valore, con il suo rimedio:
+
+#+begin_src emacs-lisp
+(cartone-problem-get
+ (car (cretto-check (cretto-update shop-cretto '((shop) www) (lambda (p) (cretto-set p :ok 99.99)))))
+ :fix)
+#+end_src
+
+#+RESULTS:
+: (set ((shop) www) :ok 99.95)
+
+* Una promessa troppo veloce
+
+#+begin_src emacs-lisp :results output vector
+(princ (cartone-report
+        (cretto-check (cretto-update shop-cretto '((shop) www) (lambda (p) (cretto-set p :p99 100))))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+-- a promise quicker than what it rests on ------------------------ shop
+
+The promise at shop, port www (which is shop/web, port http) answers
+within 100 ms, and it rests on:
+
+    shop/payments/api, port http         200 ms
+
+Who asks them in turn waits for each: 200 ms at least. Raise the
+promise, or say, with :without, which of them it does not wait for.
+
+Mended, the promise has:
+
+    :p99 200
+#+end_example
+* Un tempo che non si può misurare
+
+Linkerd conta i tempi in secchi: 100, 200, 300 ms. Se una richiesta abbia
+messo meno di 250 ms non lo sa dire nessuno. Il rimedio è il secchio
+sopra, che lascia la promessa onesta:
+
+#+begin_src emacs-lisp :results output vector
+(princ (cartone-report
+        (cretto-check (cretto-update shop-cretto '((shop) www) (lambda (p) (cretto-set p :p99 250))))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+-- a time that cannot be measured --------------------------------- shop
+
+The promise at shop, port www answers within 250 ms, and linkerd counts
+times in buckets: the nearest are 200 ms and 300 ms.
+
+Whether a request took less than the promise is read at the bound of a
+bucket. Between two bounds it cannot be said.
+
+The bucket above keeps the promise honest.
+
+Mended, the promise has:
+
+    :p99 300
+#+end_example
+* Una promessa che non si vede
+
+Per Linkerd il protocollo di postgres è un flusso di byte: non ci sono
+richieste, e quindi neanche errori. Una promessa sul database che il
+negozio volesse mantenere da sé non si potrebbe misurare:
+
+#+begin_src emacs-lisp :results output vector
+(princ (cartone-report
+        (cretto-check (cretto-update shop-cretto '((shop pg) sql) (lambda (p) (cretto-set p :given nil))))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+-- a promise that cannot be seen ------------------------------- shop/pg
+
+The promise at shop/pg, port sql is on a port that speaks postgres, and
+linkerd does not count its requests: to Linkerd it is a stream of bytes,
+with no requests and no errors in it.
+
+If someone else keeps it, a managed database or a vendor, it is given:
+it counts for who rests on it, and no alarm is made for it.
+
+Mended, the promise has:
+
+    :given t
+#+end_example
+* Un nome sbagliato
+
+#+begin_src emacs-lisp :results output vector
+(princ (cartone-report
+        (cretto-check (cretto-mend shop-cretto '(rekey ((shop payments) api) ((shop paymets) api))))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+-- a promise with no place ---------------------------------------- shop
+
+This promise is written where there is nothing to promise:
+
+    ((shop paymets) api)
+
+shop has no part paymets. Its parts are pg, web and payments.
+
+Did you mean payments?
+
+Mended, the promise is written at:
+
+    ((shop payments) api)
+#+end_example
+Un problema solo: la promessa conta dove il rimedio la mette, quindi il
+fronte web, che poggia sui pagamenti, non è anche senza promessa. E il
+rimedio, applicato, ridà il negozio:
+
+#+begin_src emacs-lisp
+(let* ((broken (cretto-mend shop-cretto '(rekey ((shop payments) api) ((shop paymets) api))))
+       (fix (cartone-problem-get (car (cretto-check broken)) :fix)))
+  (equal (cretto-mend broken fix) shop-cretto))
+#+end_src
+
+#+RESULTS:
+: t
+
+* Una promessa che poggia sul niente
+
+Senza la promessa del database, i pagamenti poggiano su una porta che non
+promette niente. Il problema sta sulla porta che manca, non su chi poggia
+su di lei: una causa, un problema, anche se a poggiare fossero in dieci.
+
+#+begin_src emacs-lisp :results output vector
+(princ (cartone-report
+        (cretto-check (cretto shop-system 'linkerd (butlast (cretto-promises shop-cretto))))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+-- a promise that rests on nothing promised -------------------- shop/pg
+
+shop/pg, port sql (postgres) promises nothing, and these promises rest
+on it:
+
+    ((shop payments) api)
+
+A promise is at most what it rests on. Promise this port too, :given if
+someone else keeps it; or say, with :without, that a promise does not
+rest on it.
+#+end_example
+* Una porta promessa due volte
+
+Una promessa sulla scatola e una sull'unità dentro sono la stessa porta:
+
+#+begin_src emacs-lisp :results output vector
+(princ (cartone-report
+        (cretto-check (cretto shop-system 'linkerd
+                              (append (cretto-promises shop-cretto)
+                                      '(((shop payments api) http :ok 99.9 :p99 200)))))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+-- one port, promised twice -------------------------- shop/payments/api
+
+shop/payments/api, port http is promised 2 times, written at:
+
+    ((shop payments) api)
+    ((shop payments api) http)
+
+A promise on a box is the promise of the port inside that feeds it:
+these are one port. Which promise is meant?
+#+end_example
+* Tutti i problemi
+
+| problema                                  | quando                                                    | rimedio                 |
+|-------------------------------------------+-----------------------------------------------------------+-------------------------|
+| =not-a-promise=                           | la promessa non è scritta come una promessa               |                         |
+| =no-place=                                | il cammino o la porta non ci sono                         | il nome vicino          |
+| =no-require=                              | =:without= nomina una porta che l'unità non richiede      | il nome vicino          |
+| =promised-twice=                          | due promesse atterrano sulla stessa porta                 |                         |
+| =no-measure=                              | il dialetto non c'è                                       | il nome vicino          |
+| =unmeasured=                              | una promessa mantenuta su un protocollo che non si vede   | =:given t=              |
+| =no-bucket=                               | il =:p99= non è il bordo di un secchio                    | il secchio sopra        |
+| =one-door=                                | due promesse mantenute su un'unità, contate insieme       |                         |
+| =unbacked=                                | una porta su cui si poggia non promette niente            |                         |
+| =ring=                                    | promesse che poggiano l'una sull'altra                    |                         |
+| =too-high=                                | =:ok= più alto del prodotto di ciò su cui poggia          | il prodotto             |
+| =too-fast=                                | =:p99= più basso della somma di ciò su cui poggia         | la somma, a un secchio  |

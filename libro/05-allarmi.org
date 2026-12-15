@@ -1,0 +1,98 @@
+#+title: Gli allarmi
+#+property: header-args:emacs-lisp :results value verbatim :lexical yes
+
+* Il budget che brucia
+
+Una promessa del 99,9% lascia fallire una richiesta su mille: è il suo
+/budget/, su 30 giorni. Un allarme non guarda se gli errori ci sono, ma a
+che velocità il budget si consuma. Se brucia 14,4 volte più in fretta di
+quanto dura, in un'ora se ne è andato il 2%, e in due giorni tutto.
+
+Ogni allarme guarda due finestre insieme: una lunga, perché un picco di un
+minuto non svegli nessuno, e una corta, perché l'allarme si spenga presto
+quando il guasto è finito. Sono le tre righe del /SRE workbook/:
+
+#+begin_src emacs-lisp :results output vector
+(princ "gravità  velocità  lunga  corta  quota\n")
+(pcase-dolist (`(,severity ,rate ,long ,short ,share) cretto-windows)
+  (princ (format "%-8s %8s  %5s  %5s  %4d%%\n" severity (cretto--decimal rate 10)
+                 (cretto--window long) (cretto--window short) share)))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+gravità  velocità  lunga  corta  quota
+page         14.4     1h     5m     2%
+page            6     6h    30m     5%
+ticket          1     3d     6h    10%
+#+end_example
+La quota è quanto budget è già andato quando l'allarme scatta, per un
+guasto che comincia di colpo. La legge =alarm-in-time= lo prova.
+
+* Due obiettivi per promessa
+
+Una promessa ne contiene due: gli errori, sotto =:ok=, e la lentezza, sotto
+=:p99=, che è a sua volta una promessa del 99%: 99 richieste su 100 entro
+quel tempo. Quindi una promessa mantenuta ha sei allarmi, e ne ha solo
+sei:
+
+#+begin_src emacs-lisp :results output vector
+(dolist (alert (cretto-alerts shop-cretto))
+  (princ (format "%-46s %s\n" (nth 1 alert) (cretto-threshold alert))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+cretto_shop_web_http_errors_1h                 0.0144
+cretto_shop_web_http_errors_6h                 0.006
+cretto_shop_web_http_errors_3d                 0.001
+cretto_shop_web_http_slow_1h                   0.144
+cretto_shop_web_http_slow_6h                   0.06
+cretto_shop_web_http_slow_3d                   0.01
+cretto_shop_payments_api_http_errors_1h        0.0072
+cretto_shop_payments_api_http_errors_6h        0.003
+cretto_shop_payments_api_http_errors_3d        0.0005
+cretto_shop_payments_api_http_slow_1h          0.144
+cretto_shop_payments_api_http_slow_6h          0.06
+cretto_shop_payments_api_http_slow_3d          0.01
+#+end_example
+Il database, dato per buono, non ne ha.
+
+* Che cosa dice
+
+Un allarme dice quale promessa, quale obiettivo, e quanto tempo resta:
+
+#+begin_src emacs-lisp :results output vector
+(princ (cretto-summary (car (cretto-alerts shop-cretto))))
+#+end_src
+
+#+RESULTS:
+: shop, port www (which is shop/web, port http) promises 99.9% of the requests without errors; over 1h the errors are spending its budget 14.4 times as fast as it lasts: at this rate the budget of 30 days is gone in 50 hours.
+
+E il suo PromQL, che ne è una lettura:
+
+#+begin_src emacs-lisp :results output vector
+(princ (cretto-expr (car (cretto-alerts shop-cretto))))
+#+end_src
+
+#+RESULTS:
+: (sum(rate(response_total{direction="inbound",namespace="shop",deployment="web",classification="failure"}[1h])) / sum(rate(response_total{direction="inbound",namespace="shop",deployment="web"}[1h]))) > 0.0144 and (sum(rate(response_total{direction="inbound",namespace="shop",deployment="web",classification="failure"}[5m])) / sum(rate(response_total{direction="inbound",namespace="shop",deployment="web"}[5m]))) > 0.0144
+
+* Un allarme come valore
+
+Un allarme è un valore, e il PromQL ne è una lettura. Un'altra è
+=cretto-fires-p=, che dice se l'allarme scatta dato il tasso di errori su
+ogni finestra. È quella che le leggi usano, senza Prometheus:
+
+#+begin_src emacs-lisp
+(let ((alert (car (cretto-alerts shop-cretto))))
+  (list (cretto-fires-p alert (lambda (_) 0.001))
+        (cretto-fires-p alert (lambda (_) 0.02))
+        (cretto-fires-p alert (lambda (window) (if (= window 5) 0.02 0.0))))))
+#+end_src
+
+#+RESULTS:
+: (nil t nil)
+
+Al tasso che il budget permette, nessun allarme suona. Al 2% di errori
+suona. Un picco di cinque minuti in un'ora pulita non sveglia nessuno.

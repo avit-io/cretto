@@ -1,0 +1,116 @@
+#+title: I fili
+#+property: header-args:emacs-lisp :results value verbatim :lexical yes
+
+* RED è il metodo dei fili
+
+Rate, Errors e Duration si dicono delle richieste, e una richiesta va da
+chi chiede a chi risponde: percorre un filo. Per questo che cosa guardare
+non si indovina dai nomi delle metriche. Lo dice il cablaggio: ogni filo
+che il dialetto vede ha le sue tre serie.
+
+#+begin_src emacs-lisp :results output vector
+(dolist (wire (cretto-wires shop-cretto))
+  (pcase-let ((`(wire ,provider ,consumer ,protocol ,_) wire))
+    (princ (format "%-26S <- %-18S %s\n" provider consumer protocol))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+((shop payments api) http) <- ((shop web) pay)   http
+((shop web) http)          <- ((world) www)      http
+#+end_example
+Un filo verso il mondo si legge sulle richieste che arrivano a chi offre.
+
+* Ciò che non si vede
+
+I due fili verso il database parlano postgres, e per Linkerd sono byte.
+Non si nascondono: si dicono.
+
+#+begin_src emacs-lisp
+(cretto-unseen shop-cretto)
+#+end_src
+
+#+RESULTS:
+: ((edge ((shop pg) sql) ((shop payments api) db) postgres) (edge ((shop pg) sql) ((shop payments worker) db) postgres))
+
+* Il dialetto
+
+Il dialetto, per ora, è quello di Linkerd. Conta le richieste in
+=response_total=, con =classification="failure"= per gli errori, e i
+tempi nell'istogramma =response_latency_ms=, i cui secchi sono:
+
+#+begin_src emacs-lisp
+(cretto-dialect 'linkerd :buckets)
+#+end_src
+
+#+RESULTS:
+: (1 2 3 4 5 10 20 30 40 50 100 200 300 400 500 1000 2000 3000 4000 5000 10000 20000 30000 40000 50000)
+
+Un filo si legge in uscita da chi chiede verso chi risponde, con le
+etichette che Linkerd mette: il namespace e il Deployment di
+ciascuno, che sono quelli che Cartone ha scritto.
+
+* Le tre serie
+
+Per ogni filo, tre regole di registrazione: le richieste al secondo, gli
+errori al secondo, il p99. Le etichette sono i cammini di Cartone:
+
+#+begin_src emacs-lisp :results output vector
+(pcase-dolist (`(record ,name ,_ ,labels) (seq-take (cretto-records shop-cretto) 3))
+  (princ (format "%-32s %s\n" name (alist-get 'cretto_consumer labels))))
+(princ "\n")
+(princ (nth 2 (car (cretto-records shop-cretto))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+cretto:wire_requests:rate5m      shop.web
+cretto:wire_errors:rate5m        shop.web
+cretto:wire_latency_ms:p99_5m    shop.web
+
+sum(rate(response_total{direction="outbound",namespace="shop",deployment="web",dst_namespace="shop-payments",dst_deployment="api"}[5m]))
+#+end_example
+* La risorsa
+
+Tutto va in una risorsa sola di Prometheus Operator, una =PrometheusRule=
+nel namespace del sistema, scritta con lo YAML di Cartone. L'inizio:
+
+#+begin_src emacs-lisp :results output vector
+(princ (string-join (seq-take (split-string (cretto-yaml shop-cretto) "\n") 18) "\n"))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cretto
+  namespace: shop
+  labels:
+    cretto.avit.io/system: shop
+spec:
+  groups:
+  - name: cretto-wires
+    rules:
+    - record: "cretto:wire_requests:rate5m"
+      expr: "sum(rate(response_total{direction=\"outbound\",namespace=\"shop\",deployment=\"web\",dst_namespace=\"shop-payments\",dst_deployment=\"api\"}[5m]))"
+      labels:
+        cretto_provider: shop.payments.api
+        cretto_provider_port: http
+        cretto_consumer: shop.web
+        cretto_consumer_port: pay
+#+end_example
+* Il quadro
+
+Il quadro è una dashboard di Grafana: una riga per filo, e in ogni riga il
+rate, gli errori e il p99, letti dalle serie registrate.
+
+#+begin_src emacs-lisp
+(seq-map (lambda (panel) (alist-get 'title panel))
+         (alist-get 'panels (cretto-quadro shop-cretto)))
+#+end_src
+
+#+RESULTS:
+: ("web → payments/api · http" "Rate" "Errors" "Duration" "world → web · http" "Rate" "Errors" "Duration")
+
+=(json-encode (cretto-quadro shop-cretto))= è il JSON da importare.

@@ -1,0 +1,82 @@
+#+title: Le promesse
+#+property: header-args:emacs-lisp :results value verbatim :lexical yes
+
+* Una promessa
+
+Una promessa si scrive su una porta che qualcosa offre, nel modo in cui
+Cartone scrive i cammini: =(CAMMINO PORTA . PAROLE)=. Il cammino è quello
+di un'unità o di una scatola. Le parole sono quattro:
+
+| parola     | che cosa                                                                 |
+|------------+--------------------------------------------------------------------------|
+| =:ok=      | la percentuale delle richieste che non falliscono: =99.9=                |
+| =:p99=     | il tempo, in millisecondi, entro cui rispondono 99 richieste su 100      |
+| =:without= | le porte richieste su cui la promessa non poggia                         |
+| =:given=   | =t= per una promessa che mantiene qualcun altro                          |
+
+Le promesse del negozio:
+
+#+begin_src emacs-lisp :results output vector
+(princ (cretto-source shop-cretto "shop-system"))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+(cretto* shop-system :measure 'linkerd
+  :promises '(((shop) www :ok 99.9 :p99 300)
+               ((shop payments) api :ok 99.95 :p99 200)
+               ((shop pg) sql :ok 99.95 :p99 20 :given t)))
+#+end_example
+Il negozio promette al mondo il 99,9% entro 300 ms, sulla porta =www=
+della scatola in cima. I pagamenti promettono il 99,95% entro 200 ms,
+sulla porta =api= della loro scatola. Il database è /dato per buono/:
+lo mantiene chi lo gestisce, e Linkerd, che misura il negozio, non lo
+vede.
+
+* Dove atterra
+
+Una scatola non risponde a nessuna richiesta: risponde ciò che un filo
+dentro porta alla sua porta. Quindi una promessa su una scatola è la
+promessa della porta di un'unità, quella da cui il filo viene.
+=cretto-origin= la trova:
+
+#+begin_src emacs-lisp
+(cretto-origin shop-system '(shop payments) 'api)
+#+end_src
+
+#+RESULTS:
+: ((shop payments api) http)
+
+E così ogni promessa del negozio, con il posto dove atterra davanti:
+
+#+begin_src emacs-lisp :results output vector
+(pcase-dolist (`(,origin . ,promise) (cretto-landed shop-cretto))
+  (princ (format "%-28S %S\n" origin (cretto-key promise))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+((shop web) http)            ((shop) www)
+((shop payments api) http)   ((shop payments) api)
+((shop pg) sql)              ((shop pg) sql)
+#+end_example
+* Nascondere non cambia una promessa
+
+È la regola di Cartone: una scatola, vista da fuori, è la sua interfaccia.
+Promettere sulla scatola o sull'unità dentro è promettere la stessa cosa,
+e gli allarmi sono gli stessi (la legge =hiding=, capitolo 7). Scrivere
+sulla scatola ha un vantaggio: si può rifare l'interno, e la promessa
+resta dov'è.
+
+* Le percentuali
+
+Una percentuale si scrive come numero, =99.95=, e si conta in parti per
+milione, =999500=. Così il prodotto di due promesse è un numero esatto, e
+non un numero con la virgola che si stampa in un altro modo:
+
+#+begin_src emacs-lisp
+(list (cretto-ppm 99.95) (cretto-percent 999500) (cretto-percent-text 998500))
+#+end_src
+
+#+RESULTS:
+: (999500 99.95 "99.85%")

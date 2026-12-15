@@ -1,0 +1,82 @@
+#+title: Il budget e il piano
+#+property: header-args:emacs-lisp :results value verbatim :lexical yes
+
+* Quanto resta
+
+Ciò che si è speso si legge dai conteggi del periodo: le richieste, quelle
+fallite, quelle lente. Le letture sono valori che porta chi interroga
+Prometheus; qui non si chiede niente a nessuno.
+
+#+begin_src emacs-lisp :results output vector
+(let ((readings '((((shop) www) :total 1000000 :failed 400 :slow 2000)
+                  (((shop payments) api) :total 400000 :failed 260 :slow 100))))
+  (pcase-dolist (`(budget ,key ,objective ,_ ,bad ,total ,spent) (cretto-budget shop-cretto readings))
+    (princ (format "%-24S %-7s %5d su %7d  speso %s\n"
+                   key objective bad total (cretto-percent-text spent)))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+((shop) www)             errors    400 su 1000000  speso 40%
+((shop) www)             slow     2000 su 1000000  speso 20%
+((shop payments) api)    errors    260 su  400000  speso 130%
+((shop payments) api)    slow      100 su  400000  speso 2.5%
+#+end_example
+* Il cancello
+
+Il cancello è la politica del budget, come la legge un piano. Finché ogni
+promessa ha budget, un cambiamento può uscire. Quando una l'ha finito, il
+piano si ferma lì, e dice perché nelle parole del termine:
+
+#+begin_src emacs-lisp :results output vector
+(princ (cartone-report
+        (cretto-gate shop-cretto '((((shop) www) :total 1000000 :failed 1300 :slow 2000)
+                                   (((shop payments) api) :total 400000 :failed 10 :slow 100)))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+-- a budget spent ------------------------------------------------- shop
+
+The promise at shop, port www, 99.9% of the requests without errors, has
+spent 130% of its budget of 30 days: 1300 requests of 1000000 were
+errors, and 1000 were allowed.
+
+The plan stops here: what goes out now could only spend more. What mends
+it goes out by hand, or the plan waits for the budget to come back.
+#+end_example
+Una promessa che non si può leggere lo ferma anche lei: ciò che non si sa
+dire non si dice che va bene.
+
+#+begin_src emacs-lisp :results output vector
+(princ (cartone-report
+        (cretto-gate shop-cretto '((((shop) www) :total 1000000 :failed 10 :slow 20)))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+-- a budget that cannot be read -------------------------- shop/payments
+
+The promise at shop/payments, port api has no reading of its requests,
+its errors and its slow ones: how much of its budget is spent cannot be
+said.
+
+The plan stops here: what cannot be said is not said to be well. Read
+the counts of the period, and ask again.
+#+end_example
+* Con Concione
+
+Il piano di Concione chiede al cancello prima di applicare. Il verbo che
+legge i conteggi è al bordo, e il resto sono valori:
+
+#+begin_src emacs-lisp :eval no
+(defun ship (system env)
+  (plan
+    (use readings (send 'prometheus 'counts :system system :env env))
+    (use gate     (cretto-gate (cretto-of system) readings))   ; nil: avanti
+    (use manifest (send system 'render :env env))
+    (send 'cluster 'apply :manifest manifest)))
+#+end_src
+
+Questo è ancora un disegno: l'oggetto di Concione che legge Prometheus non
+c'è, e il cancello oggi si chiama a mano.

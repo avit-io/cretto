@@ -1,0 +1,101 @@
+#+title: L'algebra
+#+property: header-args:emacs-lisp :results value verbatim :lexical yes
+
+* Su che cosa poggia una promessa
+
+Un'unità che risponde chiede, per rispondere, a ciò che richiede. Una
+promessa su una sua porta poggia quindi sulle porte che alimentano ciò che
+l'unità richiede. Il fronte web poggia sui pagamenti; i pagamenti poggiano
+sul database:
+
+#+begin_src emacs-lisp
+(let ((graph (cretto-graph shop-cretto)))
+  (list (cretto-rests-on graph '((shop web) http) nil)
+        (cretto-rests-on graph '((shop payments api) http) nil)))
+#+end_src
+
+#+RESULTS:
+: ((((shop payments api) http)) (((shop pg) sql)))
+
+* In serie
+
+In serie le richieste buone si moltiplicano. Se i pagamenti rispondono
+bene il 99,95% delle volte e il database il 99,9%, chi chiede a tutti e
+due non può promettere più del prodotto:
+
+#+begin_src emacs-lisp
+(cretto-percent-text (cretto-series (list (cretto-ppm 99.95) (cretto-ppm 99.9))))
+#+end_src
+
+#+RESULTS:
+: "99.85%"
+
+Il prodotto si arrotonda per difetto una volta sola, alla fine, e così non
+dipende dall'ordine (la legge =series=).
+
+I tempi invece si sommano: chi chiede a due altri, uno dopo l'altro, li
+aspetta tutti e due. Questa è una regola di progetto, non di statistica: i
+quantili di una somma non sono la somma dei quantili. Ma come budget
+regge: chi deve aspettare 200 ms e poi 20 non può promettere 150.
+
+Il controllo è /locale/, come un tipo: ogni promessa si confronta con ciò
+che promettono le porte su cui poggia, non con ciò che faranno davvero.
+Se una di loro promette troppo, è lì che il controllo lo dice.
+
+* Senza
+
+Non tutto ciò che un'unità richiede la ferma. Una cache, una chiamata
+fatta dopo, un ripiego: =:without= dice su quali porte la promessa non
+poggia. Il fronte web che sa rispondere anche senza i pagamenti (mostra il
+catalogo, e rimanda il pagamento) può promettere più di loro:
+
+#+begin_src emacs-lisp
+(cretto-check
+ (cretto-update shop-cretto '((shop) www)
+                (lambda (p) (cretto-set (cretto-set p :ok 99.99) :without '(pay)))))
+#+end_src
+
+#+RESULTS:
+: nil
+
+Nessun problema. Ma è una cosa che si dichiara, e si legge nel termine: il
+giorno in cui il ripiego non c'è più, la riga =:without= è lì da togliere.
+
+* Date per buone
+
+Un database gestito, un fornitore, un servizio di un'altra squadra: sono
+promesse che mantiene qualcun altro. =:given t= le mette nell'algebra,
+perché chi poggia su di loro deve tenerne conto, ma non fa allarmi: non
+sono nostre da guardare, e spesso non si vedono neanche (capitolo 4).
+
+* Anelli
+
+Due unità che si chiedono l'una all'altra, ciascuna mentre risponde,
+formano un anello. Un anello di attese non ha un tempo: ciascuna aspetta
+l'altra. Il controllo lo dice, invece di cercare un tempo che non c'è:
+
+#+begin_src emacs-lisp :results output vector
+(let* ((ring (cartone-box* 'ring
+               :provides '((www http))
+               :parts (list (cartone-unit* 'a :image "a:1" :provides '((http http 8080)) :requires '((b http)))
+                            (cartone-unit* 'b :image "b:1" :provides '((http http 8080)) :requires '((a http))))
+               :wires '(((b http) (a b)) ((a http) (b a)) ((a http) (self www)))))
+       (cretto (cretto* ring :promises '(((ring a) http :ok 99.9 :p99 100)
+                                         ((ring b) http :ok 99.9 :p99 100)))))
+  (princ (cartone-report (cretto-check cretto))))
+#+end_src
+
+#+RESULTS:
+#+begin_example
+-- promises that rest on each other ----------------------------- ring/a
+
+These promises rest on each other, round, starting at ring/a:
+
+    ((ring a) http)
+    ((ring b) http)
+
+A request that waits for a request that waits for it cannot be promised
+a time. Say, with :without, where the ring does not wait: a cache, a
+call made later.
+#+end_example
+Con =:without= si dice dove l'anello non aspetta, e l'anello si apre.
