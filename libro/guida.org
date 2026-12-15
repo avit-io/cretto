@@ -47,7 +47,23 @@ rimedio (capitolo 3).
 (princ (cartone-report (cretto-check c)))
 #+end_src
 
+* Misurare con ciò che c'è alla porta
+
+Se c'è solo l'Ingress, =:measure 'traefik=: vede ciò che entra dal mondo e
+niente dentro. Le promesse interne si danno per buone, e reggono
+l'algebra; =cretto-check= dice quali (capitolo 4).
+
+* I secchi di un'installazione
+
+Se i tempi hanno secchi diversi da quelli del dialetto, li dice la misura:
+=(traefik :buckets (100 250 500 1000))=, in millisecondi (capitolo 4).
+
+* Un Prometheus che tiene poco
+
+=:period= in giorni, quanto i conteggi si possono leggere: 7 per una
+settimana. Le velocità degli allarmi seguono (capitolo 5).
+
 * Prima di applicare
 
-=cretto-gate= con i conteggi dei 30 giorni: nil vuol dire avanti
+=cretto-gate= con i conteggi del periodo: nil vuol dire avanti
 (capitolo 6).

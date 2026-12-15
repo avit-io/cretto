@@ -49,6 +49,32 @@
    ((not (memq (cretto-word promise :given) '(nil t)))
     ":given is t, for a promise someone else keeps, or it is not there.")))
 
+;;;; The form of the measure and of the period
+
+(defun cretto--measure-form (measure)
+  "Why MEASURE is not written as a measure, or nil."
+  (let ((settings (and (consp measure) (cdr measure))))
+    (cond
+     ((not (or (symbolp measure) (and (proper-list-p measure) (symbolp (car measure)))))
+      "A measure is the name of a dialect, or (NAME . SETTINGS): the dialect as it is installed.")
+     ((cl-oddp (length settings))
+      "Its settings go in pairs: a word and its value.")
+     ((seq-some (lambda (w) (not (memq w cretto-settings)))
+                (cl-loop for w in settings by #'cddr collect w))
+      (format "Its settings are %s." (cartone--list (seq-map #'symbol-name cretto-settings))))
+     ((and (plist-member settings :buckets)
+           (let ((buckets (plist-get settings :buckets)))
+             (not (and (consp buckets) (proper-list-p buckets)
+                       (seq-every-p (lambda (b) (and (natnump b) (> b 0))) buckets)
+                       (equal buckets (seq-uniq (sort (copy-sequence buckets) #'<)))))))
+      ":buckets are the bounds of the histogram of times, in whole milliseconds, from the least up."))))
+
+(defun cretto--period-form (period)
+  "Why PERIOD is not the period of a budget, or nil."
+  (unless (and (natnump period) (>= period (cretto-least-period)))
+    (format "The period is in whole days, and at least %d: the slowest alarm looks back that far, and a budget shorter than its window cannot be read by it."
+            (cretto-least-period))))
+
 ;;;; The place of a promise
 
 (defun cretto--provides (term)
@@ -125,12 +151,18 @@ or one that rests on itself."
   "The least of BUCKETS that is P99 or more, or nil."
   (seq-find (lambda (b) (>= b p99)) buckets))
 
+(defun cretto--from-world-p (graph origin)
+  "Whether a wire of GRAPH brings the world to ORIGIN, a unit port."
+  (seq-some (lambda (edge) (and (equal (nth 1 edge) origin) (equal (car (nth 2 edge)) '(world))))
+            (nth 2 graph)))
+
 (defun cretto--measure-problems (cretto landed)
   "What is wrong with how the LANDED promises of CRETTO are measured."
   (let* ((graph (cretto-graph cretto))
          (measure (cretto-measure cretto))
-         (protocols (cretto-dialect measure :protocols))
-         (buckets (cretto-dialect measure :buckets))
+         (name (cretto-measure-name measure))
+         (protocols (cretto-measured measure :protocols))
+         (buckets (cretto-measured measure :buckets))
          (kept (seq-filter (lambda (l) (cretto-kept-p (cdr l))) landed)))
     (append
      (seq-keep
@@ -138,23 +170,27 @@ or one that rests on itself."
         (let ((protocol (cretto-protocol graph origin)) (key (cretto-key promise))
               (p99 (cretto-word promise :p99)))
           (cond ((not (memq protocol protocols))
-                 (cartone-problem 'unmeasured :at (car key) :key key :origin origin
-                                  :protocol protocol :measure measure
+                 (cartone-problem 'unmeasured :at (car key) :key key :origin origin :why 'protocol
+                                  :protocol protocol :measure name
+                                  :fix (list 'set key :given t)))
+                ((and (eq (cretto-measured measure :sees) 'world) (not (cretto--from-world-p graph origin)))
+                 (cartone-problem 'unmeasured :at (car key) :key key :origin origin :why 'inside
+                                  :protocol protocol :measure name
                                   :fix (list 'set key :given t)))
                 ((not (memq p99 buckets))
                  (let ((next (cretto--next-bucket p99 buckets)))
-                   (apply #'cartone-problem 'no-bucket :at (car key) :key key :p99 p99 :measure measure
+                   (apply #'cartone-problem 'no-bucket :at (car key) :key key :p99 p99 :measure name
                           :near (list (car (last (seq-filter (lambda (b) (< b p99)) buckets))) next)
                           (and next (list :fix (list 'set key :p99 next)))))))))
       kept)
-     (when (eq (cretto-dialect measure :per) 'workload)
+     (when (eq (cretto-measured measure :per) 'workload)
        (seq-keep
         (lambda (path)
           (let ((here (seq-filter (lambda (l) (and (equal (caar l) path)
                                                     (memq (cretto-protocol graph (car l)) protocols)))
                                   kept)))
             (when (cdr (seq-uniq (seq-map #'car here)))
-              (cartone-problem 'one-door :at path :measure measure
+              (cartone-problem 'one-door :at path :measure name
                                :keys (seq-map (lambda (l) (cretto-key (cdr l))) here)))))
         (seq-uniq (seq-map #'caar kept)))))))
 
@@ -164,7 +200,7 @@ LANDED are the well written promises where they land, ONCE those of them whose
 port is promised once: only these are checked.  OCCUPIED are the ports some
 promise is written for, well or not: those are not unbacked."
   (let* ((graph (cretto-graph cretto))
-         (buckets (cretto-dialect (cretto-measure cretto) :buckets))
+         (buckets (cretto-measured (cretto-measure cretto) :buckets))
          (by-origin landed)
          (rests (seq-map (pcase-lambda (`(,origin . ,promise))
                            (cons origin (cretto-rests-on graph origin (cretto--meant graph origin promise))))
@@ -237,6 +273,10 @@ mend would put it, and a promise badly written still holds its place."
                    (cartone-wrong (cadr err)))))
     (or theirs
         (let* ((measure (cretto-measure cretto))
+               (name (cretto-measure-name measure))
+               (measure-why (cretto--measure-form measure))
+               (known (and (not measure-why) (alist-get name cretto-dialects)))
+               (period-why (cretto--period-form (cretto-period cretto)))
                (graph (cretto-graph cretto))
                (placed (seq-keep (lambda (p) (let ((origin (cretto--place system p))) (and origin (cons origin p))))
                                  (cretto-promises cretto)))
@@ -244,10 +284,16 @@ mend would put it, and a promise badly written still holds its place."
                (once (seq-filter (lambda (l) (= 1 (seq-count (lambda (m) (equal (car m) (car l))) placed)))
                                  landed)))
           (append
-           (unless (alist-get measure cretto-dialects)
-             (let ((guess (cartone-guess measure (seq-map #'car cretto-dialects))))
-               (list (apply #'cartone-problem 'no-measure :at (list (cartone-name system)) :measure measure
+           (when measure-why
+             (list (cartone-problem 'not-a-measure :at (list (cartone-name system)) :measure measure
+                                    :why measure-why)))
+           (unless (or measure-why known)
+             (let ((guess (cartone-guess name (seq-map #'car cretto-dialects))))
+               (list (apply #'cartone-problem 'no-measure :at (list (cartone-name system)) :measure name
                             :guess guess (and guess (list :fix (list 'measure guess)))))))
+           (when period-why
+             (list (cartone-problem 'bad-period :at (list (cartone-name system))
+                                    :period (cretto-period cretto) :why period-why)))
            (seq-keep (lambda (p)
                        (let ((why (cretto--form p)))
                          (and why (cartone-problem 'not-a-promise
@@ -277,7 +323,7 @@ mend would put it, and a promise badly written still holds its place."
                            (cartone-problem 'promised-twice :at (car origin) :port (cadr origin)
                                             :keys (seq-map (lambda (l) (cretto-key (cdr l))) here)))))
                      (seq-uniq (seq-map #'car placed)))
-           (when (alist-get measure cretto-dialects) (cretto--measure-problems cretto once))
+           (when known (cretto--measure-problems cretto once))
            (cretto--algebra-problems cretto landed once (seq-map #'car placed)))))))
 
 (defun cretto-ensure (cretto)
@@ -300,7 +346,9 @@ FIX is (rekey OLD NEW), (set KEY WORD VALUE), (without KEY OLD NEW) or
                     (lambda (p) (cretto-set p :without (seq-map (lambda (n) (if (eq n old) new n))
                                                                 (cretto-word p :without))))))
     (`(measure ,name)
-     (cretto (cretto-system cretto) name (cretto-promises cretto)))))
+     ;; The dialect changes; the settings of the installation stay.
+     (let ((measure (cretto-measure cretto)))
+       (cretto-with-measure cretto (if (consp measure) (cons name (cdr measure)) name))))))
 
 ;;;; The texts
 
@@ -359,13 +407,30 @@ FIX is (rekey OLD NEW), (set KEY WORD VALUE), (without KEY OLD NEW) or
   (cons 'code keys)
   "A promise on a box is the promise of the port inside that feeds it: these are one port. Which promise is meant?")
 
-(cartone-deftext unmeasured "a promise that cannot be seen" (key origin protocol measure fix)
-  (format "The promise at %s is on a port that speaks %s, and %s does not count its requests: %s"
-          (cretto--key-text key origin) protocol measure
-          (if (eq measure 'linkerd) "to Linkerd it is a stream of bytes, with no requests and no errors in it."
-            "it cannot be seen."))
-  "If someone else keeps it, a managed database or a vendor, it is given: it counts for who rests on it, and no alarm is made for it."
+(cartone-deftext unmeasured "a promise that cannot be seen" (key origin why protocol measure fix)
+  (pcase why
+    ('inside
+     (format "The promise at %s is on a port only asked from inside, and %s counts only the requests that come in from the world."
+             (cretto--key-text key origin) measure))
+    (_
+     (format "The promise at %s is on a port that speaks %s, and %s does not count its requests: %s"
+             (cretto--key-text key origin) protocol measure
+             (if (eq measure 'linkerd) "to Linkerd it is a stream of bytes, with no requests and no errors in it."
+               "it cannot be seen."))))
+  (pcase why
+    ('inside "What the world is promised is read where the world comes in: the promises inside hold it up, and they count in the algebra as given. To see them, measure with a dialect that sees inside.")
+    (_ "If someone else keeps it, a managed database or a vendor, it is given: it counts for who rests on it, and no alarm is made for it."))
   (car (cretto--mend-text fix)) (cadr (cretto--mend-text fix)))
+
+(cartone-deftext not-a-measure "not a measure" (at measure why)
+  (format "%s is measured by this, which is not a measure:" (cartone-path-text at))
+  (list 'code measure)
+  why
+  (format "For example: (traefik :buckets %S)." cretto-traefik-buckets))
+
+(cartone-deftext bad-period "a period that cannot be a budget's" (at period why)
+  (format "The promises of %s have a budget over %S days." (cartone-path-text at) period)
+  why)
 
 (cartone-deftext no-bucket "a time that cannot be measured" (key p99 measure near fix)
   (format "The promise at %s answers within %s ms, and %s counts times in buckets: the nearest are %s."

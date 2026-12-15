@@ -33,6 +33,10 @@ sulla porta =api= della loro scatola. Il database è /dato per buono/:
 lo mantiene chi lo gestisce, e Linkerd, che misura il negozio, non lo
 vede.
 
+Oltre alle promesse, il cretto dice chi lo misura, =:measure= (capitolo
+4), e su quale periodo si conta il budget, =:period= in giorni: 30 se non
+si dice altro (capitolo 5).
+
 * Dove atterra
 
 Una scatola non risponde a nessuna richiesta: risponde ciò che un filo
