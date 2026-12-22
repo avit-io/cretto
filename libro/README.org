@@ -72,4 +72,4 @@ Non è un Prometheus e non è un Grafana: scrive le loro risorse, e legge i
 numeri che qualcun altro gli porta. Non chiede niente a nessuno: chi
 interroga Prometheus e chi applica è al bordo, e sarà un oggetto di
 [[https://github.com/avit-io/concione][Concione]]. Si ferma a RED: la saturazione (il metodo USE) è dei nodi, non
-dei fili, e verrà dopo, come dice il [[file:../docs/design.org][disegno]].
+dei fili, e verrà dopo, come dice il [[https://github.com/avit-io/cretto/blob/main/docs/design.org][disegno]].
