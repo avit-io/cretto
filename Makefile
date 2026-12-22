@@ -27,10 +27,7 @@ compile:
 libro:
 	$(EMACS) --batch -Q $(LOAD) -l tools/libro.el -f cretto-libro-update
 
-# The site, in _build/cretto: the book, a page a chapter, with Org's own HTML export
-# (tools/sito.el), in the colours of Ocra, which ocra writes.
+# The site, in _build/cretto: the book, a page a chapter, as Ocra writes a folder of Org.
 site:
-	mkdir -p _build/cretto
-	$(EMACS) --batch -Q -L $(OCRA) -l ocra -f ocra-batch css > _build/cretto/ocra.css
-	$(EMACS) --batch -Q -l tools/sito.el -f cretto-sito-build
+	$(EMACS) --batch -Q -L $(OCRA) -l ocra-libro -f ocra-libro-batch libro _build/cretto
 	@echo "Open _build/cretto/index.html"
