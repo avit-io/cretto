@@ -87,7 +87,7 @@ Serve Emacs 30.1 o più recente, e Sinopia e Cartone clonati accanto. La CI lo p
 make test       # le leggi, come test di ERT, e il libro aggiornato
 make compile    # nessun avviso passa
 make libro      # rivaluta gli esempi del libro
-make site       # il libro come sito, in _build/cretto (i colori sono di ../ocra)
+make site       # il libro come sito, in _build/cretto (lo scrive ../ocra)
 nix flake check # tutto, da zero
 ```
 
@@ -113,4 +113,4 @@ emacs.pkgs.withPackages (epkgs: [ epkgs.cretto ])
 - [Sinopia](https://github.com/avit-io/sinopia): le somme e le leggi.
 - [Cartone](https://github.com/avit-io/cartone): i sistemi per cablaggio, che Cretto legge.
 - [Concione](https://github.com/avit-io/concione): messaggi a repository; il bordo.
-- [Ocra](https://github.com/avit-io/ocra): i colori del sito.
+- [Ocra](https://github.com/avit-io/ocra): scrive il sito.

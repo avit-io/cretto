@@ -1,6 +1,7 @@
 #+title: Leggere il cretto
 #+subtitle: Promesse sulle porte di un cartone, e RED come loro misura
 #+property: header-args:emacs-lisp :results value verbatim :lexical yes
+#+repository: https://github.com/avit-io/cretto
 
 Il cretto è la rete di crepe sottili che si forma su un dipinto con gli
 anni. Il restauratore lo legge per capire dove il dipinto soffre, e le
