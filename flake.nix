@@ -10,8 +10,10 @@
   inputs.cartone.inputs.ocra.follows = "sinopia/ocra";
   # Ocra, for the colours of the site: the one Sinopia has.
   inputs.ocra.follows = "sinopia/ocra";
+  # Taccuino: the skills taken from others, written in .agents/skills and checked. It has no inputs.
+  inputs.taccuino.url = "github:avit-io/taccuino";
 
-  outputs = { self, nixpkgs, sinopia, cartone, ocra }:
+  outputs = { self, nixpkgs, sinopia, cartone, ocra, taccuino }:
     let
       # ponytail: x86_64-linux only, like Sinopia and Cartone; genAttrs over systems when needed.
       system = "x86_64-linux";
@@ -20,6 +22,13 @@
       # The site: the book (libro/), a page a chapter, as Ocra writes a folder of Org. Nothing is
       # evaluated: the answers are in the files.
       site = import "${ocra}/nix/libro.nix" pkgs { name = "cretto"; src = ./libro; };
+
+      # The skills for who works here, those of Sinopia: how code is written, and how it is changed.
+      # nix run .#skills writes them in .agents/skills.
+      skills = taccuino.lib.compose pkgs {
+        root = ./.;
+        from = { inherit (sinopia.lib.skills) good-parts law-first refactoring; };
+      };
     in
     {
       # Cretto as a package of every Emacs: (require 'cretto) and its modules.
@@ -42,10 +51,14 @@
         default = pkgs.emacs-nox.pkgs.cretto;
         # nix build .#site → the book as a site (https://avit-io.github.io/cretto/)
         inherit site;
+        # nix run .#skills → the skills of others, as flake.lock has them, in .agents/skills
+        skills = skills.program;
       };
 
       checks.${system} = {
         inherit site;
+        # The skills in the repository are those of flake.lock.
+        skills = skills.check;
         # No warning is let through; the laws as tests; the book is current.
         lisp = pkgs.runCommand "cretto-test-lisp"
           { nativeBuildInputs = [ (cartone.lib.emacs pkgs) ]; } ''
